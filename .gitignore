@@ -1,0 +1,109 @@
+##################################
+# 💻 SYSTEM
+##################################
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+
+##################################
+# 🐍 PYTHON
+##################################
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+##################################
+# 🔐 SECRETS
+##################################
+.env
+.env.*
+!.env.example
+
+##################################
+# 📊 ML / DATA SCIENCE
+##################################
+
+# MLflow
+mlruns/
+
+# DVC cache
+.dvc/cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+##################################
+# 📦 DATA & MODELS (Large files)
+# 👉 gérés par DVC
+##################################
+data/
+artifacts/
+models/
+
+# Spécifiques au code du prof
+monitoring/data/
+notebooks/data/
+notebooks/processors/
+
+# Modèles pickle
+*.pkl
+
+##################################
+# ⚛️ FRONTEND — Next.js
+##################################
+node_modules/
+.next/
+out/
+build/
+
+# Logs npm/yarn
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+##################################
+# 🧪 TESTS
+##################################
+.pytest_cache/
+coverage/
+htmlcov/
+
+##################################
+# 🐳 DOCKER
+##################################
+*.tar
+*.log
+
+##################################
+# 🧪 JENKINS
+##################################
+Jenkins/jenkins_home/
+
+##################################
+# 🧾 IDE / EDITORS
+##################################
+.vscode/
+.idea/
+*.swp
+*.swo
+
+##################################
+# 📁 BUILD / DIST
+##################################
+build/
+dist/
+*.egg-info/
+
+##################################
+# 📁 TEMP FILES
+##################################
+*.tmp
+*.bak
+*.cache
