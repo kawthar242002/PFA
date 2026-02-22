@@ -1,0 +1,7 @@
+[core]
+    remote = origin
+['remote "origin"']
+    url = https://dagshub.com/MLOps_PFA/PFA.dvc
+    auth = basic
+    user = MLOps_PFA
+    password = d929579b8c94e26e6b40e1f4cd4e1a5534a5ecc5
