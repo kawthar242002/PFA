@@ -109,3 +109,10 @@ dist/
 *.tmp
 *.bak
 *.cache
+frontend/node_modules/ 
+frontend/.next/
+################################## # ⚛️ FRONTEND — Next.js ################################## 
+node_modules/ 
+.next/ 
+out/ 
+build/

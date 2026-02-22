@@ -1,0 +1,78 @@
+version: '3.9'
+
+# ====================================================================
+# Docker Compose - Fraud Detection API
+# ====================================================================
+
+services:
+  # Service API Backend
+  api:
+    build:
+      context: .                        # Build depuis la racine du projet
+      dockerfile: backend/Dockerfile    # Chemin vers le Dockerfile
+    container_name: fraud_detection_api
+    ports:
+      - "8000:8000"                     # Port de l'API
+    volumes:
+      # Monte le model registry en lecture seule
+      - ./artifacts/mlflow/Best_Fraud_LightGBM/1.0.0:/app/model_registry:ro
+      
+      # Monte les processors en lecture seule
+      - ./artifacts/processors:/app/artifacts/processors:ro
+    
+    environment:
+      # Variables d'environnement pour l'API
+      - MODEL_REGISTRY_DIR=/app/model_registry
+      - PROCESSORS_DIR=/app/artifacts/processors
+      - PYTHONUNBUFFERED=1
+    
+    networks:
+      - fraud-net
+    
+    restart: unless-stopped
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Service Frontend Next.js
+  frontend:
+    build:
+      context: .                        # Build depuis la racine du projet
+      dockerfile: frontend/Dockerfile   # Chemin vers le Dockerfile
+    container_name: fraud_detection_frontend
+    ports:
+      - "3000:3000"                     # Port du frontend
+    environment:
+      # URL de l'API pour le navigateur
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    
+    networks:
+      - fraud-net
+    
+    depends_on:
+      api:
+        condition: service_healthy      # Attend que l'API soit healthy
+    
+    restart: unless-stopped
+
+# Réseau pour la communication entre services
+networks:
+  fraud-net:
+    driver: bridge
+    name: fraud_detection_network
+
+# ====================================================================
+# Commandes utiles :
+# - Build : docker-compose build
+# - Start : docker-compose up -d
+# - Logs backend  : docker-compose logs -f api
+# - Logs frontend : docker-compose logs -f frontend
+# - Logs tout     : docker-compose logs -f
+# - Stop  : docker-compose down
+# - Shell backend  : docker-compose exec api /bin/bash
+# - Shell frontend : docker-compose exec frontend /bin/sh
+# ====================================================================
