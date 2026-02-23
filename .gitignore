@@ -43,12 +43,13 @@ mlruns/
 notebooks/catboost_info/
 
 ##################################
-# 📦 DATA & MODELS (Large files)
-# 👉 gérés par DVC
+# 📦 DATA (tracked with DVC)
 ##################################
 
-# Ignore real datasets but keep .dvc files
-data/**
+# Ignore everything inside data/
+data/**/*.csv
+
+# But keep DVC pointer files (must be committed to Git)
 !data/**/*.dvc
 
 # Ignore generated artifacts
