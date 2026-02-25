@@ -130,31 +130,3 @@ pipeline {
         }
     }
 }
-```
-
----
-
-## ⚠️ Ce qui a changé
-```
-AVANT (problématique)          APRÈS (corrigé)
-──────────────────────────     ──────────────────────────
-post {                         post {
-  always {                       success { echo '...' }
-    archiveArtifacts ...  ←❌    failure { echo '...' }
-    cleanWs()             ←❌  }
-  }                          
-}                          
-```
-
-`archiveArtifacts` et `cleanWs()` ont été retirés du `post` global car ils causent l'erreur `FilePath is missing` quand il n'y a pas de workspace disponible à ce stade.
-
----
-
-## ✅ Ordre des actions
-```
-1. Créer le credential 'dagshub-token' dans Jenkins
-2. Remplacer le Jenkinsfile
-3. git add Jenkinsfile
-4. git commit -m "fix: jenkinsfile structure"
-5. git push
-6. Relancer le build dans Jenkins
