@@ -26,7 +26,7 @@ pipeline {
                     . venv/bin/activate
                     pip install --upgrade pip -q
                     pip install -r requirements.txt -q
-                    pip install dagshub dvc evidently==0.3.2 -q
+                    pip install dagshub evidently dvc -q
                     echo "✅ Environnement prêt"
                 '''
             }
