@@ -117,3 +117,4 @@ node_modules/
 .next/ 
 out/ 
 build/
+/artifacts

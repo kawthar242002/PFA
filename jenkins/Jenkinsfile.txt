@@ -26,8 +26,27 @@ pipeline {
                     . venv/bin/activate
                     pip install --upgrade pip -q
                     pip install -r requirements.txt -q
-                    pip install dagshub evidently -q
+                    pip install dagshub evidently dvc -q
                     echo "✅ Environnement prêt"
+                '''
+            }
+        }
+
+        stage('📦 Pull Data (DVC)') {
+            steps {
+                sh '''
+                    . venv/bin/activate
+
+                    echo "🔧 Configuration DVC..."
+                    dvc remote modify origin --local auth basic
+                    dvc remote modify origin --local user ${DAGSHUB_USERNAME}
+                    dvc remote modify origin --local password ${DAGSHUB_TOKEN}
+
+                    echo "⬇️  Téléchargement de tous les fichiers trackés par DVC..."
+                    dvc pull --force
+
+                    echo "✅ Fichiers récupérés :"
+                    find . -name "*.pkl" -not -path "./venv/*" | sort
                 '''
             }
         }
@@ -102,8 +121,7 @@ pipeline {
             steps {
                 sh '''
                     . venv/bin/activate
-                    python3 -m pytest test/ -v \
-                        --junitxml=reports/test_results.xml || true
+                    python3 -m pytest test/ -v --junitxml=reports/test_results.xml
                 '''
             }
             post {
