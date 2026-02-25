@@ -1,12 +1,13 @@
 FROM jenkins/jenkins:lts
 
-# Installation de Python, dépendances système et Docker CLI
 USER root
 RUN apt-get update && \
-    apt-get install -y python3 python3-pip python3-venv build-essential python3-dev \
+    apt-get install -y python3.11 python3.11-venv python3-pip \
+    build-essential python3-dev \
     lsb-release \
     curl \
     gnupg && \
+    update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1 && \
     curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/debian \
     $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null && \
@@ -15,8 +16,6 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Revenir à l'utilisateur jenkins
 USER jenkins
-# Healthcheck 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD curl -f http://localhost:8080/login || exit 1
