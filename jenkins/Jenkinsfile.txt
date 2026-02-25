@@ -1,0 +1,119 @@
+pipeline {
+    agent any
+    environment {
+        DAGSHUB_TOKEN            = credentials('dagshub-token')
+        MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
+        MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
+        MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
+    }
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Setup Environment') {
+            steps {
+                sh '''
+                    python3 -m venv venv
+                    . venv/bin/activate
+                    pip install --upgrade pip -q
+                    pip install -r requirements.txt dagshub evidently -q
+                '''
+            }
+        }
+
+        stage('Data Validation') {
+            steps {
+                sh '. venv/bin/activate && python3 jenkins/validate_data.py'
+            }
+        }
+
+        stage('Drift Detection') {
+            steps {
+                script {
+                    sh '. venv/bin/activate && python3 jenkins/detect_drift.py'
+                    
+                    // Lire la décision
+                    def decision = readJSON file: 'reports/drift_decision.json'
+                    env.SHOULD_RETRAIN = decision.should_retrain.toString()
+                    env.DRIFT_REASON   = decision.reason
+                    
+                    echo "🔍 Drift Decision: RETRAIN=${env.SHOULD_RETRAIN} | Reason: ${env.DRIFT_REASON}"
+                }
+            }
+            post {
+                always {
+                    // Publier le rapport HTML dans Jenkins
+                    publishHTML([
+                        reportDir: 'reports',
+                        reportFiles: 'drift_report.html',
+                        reportName: 'Evidently Drift Report',
+                        keepAll: true
+                    ])
+                }
+            }
+        }
+
+        stage('Continuous Training') {
+            when {
+                expression { env.SHOULD_RETRAIN == 'true' }
+            }
+            steps {
+                echo "🚀 Drift detected (${env.DRIFT_REASON}). Starting retraining..."
+                sh '. venv/bin/activate && python3 jenkins/train_model.py'
+            }
+        }
+
+        stage('Skip Training') {
+            when {
+                expression { env.SHOULD_RETRAIN == 'false' }
+            }
+            steps {
+                echo "✅ No significant drift detected. Skipping retraining. Champion stays in production."
+            }
+        }
+
+        stage('Champion/Challenger Evaluation') {
+            when {
+                expression { env.SHOULD_RETRAIN == 'true' }
+            }
+            steps {
+                sh '. venv/bin/activate && python3 jenkins/champion_challenger.py'
+            }
+        }
+
+        stage('Run Tests') {
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    python3 -m pytest testing/ -v --junitxml=reports/test_results.xml
+                '''
+            }
+            post {
+                always {
+                    junit 'reports/test_results.xml'
+                }
+            }
+        }
+
+        stage('Build and Deploy') {
+            steps {
+                sh 'docker compose up -d --build'
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'champion.json', allowEmptyArchive: true
+            cleanWs()
+        }
+        success {
+            echo '✅ Pipeline completed successfully!'
+        }
+        failure {
+            echo '❌ Pipeline failed.'
+        }
+    }
+}
