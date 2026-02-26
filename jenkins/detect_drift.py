@@ -8,7 +8,6 @@ from datetime import datetime
 from dotenv import load_dotenv
 from evidently import Report
 from evidently.presets import DataDriftPreset, ClassificationPreset
-from evidently import ColumnMapping
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')

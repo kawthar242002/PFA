@@ -64,7 +64,7 @@ pipeline {
             steps {
                 script {
                     sh '. venv/bin/activate && python3 jenkins/detect_drift.py'
-                    def decision       = readJSON file: 'reports/drift_decision.json'
+                    def decision       = readJSON file: 'artifacts/jenkins/reports/drift_decision.json'
                     env.SHOULD_RETRAIN = decision.should_retrain.toString()
                     env.DRIFT_REASON   = decision.reason
                     echo "RETRAIN=${env.SHOULD_RETRAIN} | ${env.DRIFT_REASON}"
@@ -73,7 +73,7 @@ pipeline {
             post {
                 always {
                     publishHTML([
-                        reportDir            : 'reports',
+                        reportDir            : 'artifacts/jenkins/reports',
                         reportFiles          : 'drift_report.html',
                         reportName           : '📊 Evidently Drift Report',
                         keepAll              : true,
