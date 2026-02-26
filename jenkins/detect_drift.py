@@ -30,6 +30,8 @@ def load_champion_metrics():
 
 def detect_drift():
     os.makedirs(BASE_DIR / "reports", exist_ok=True)
+    os.makedirs(DRIFT_REPORT_PATH.parent, exist_ok=True)
+    os.makedirs(DRIFT_DECISION_PATH.parent, exist_ok=True)
 
     # Charger données
     with open(DATA_PATH, 'rb') as f:
@@ -100,7 +102,9 @@ def _write_decision(should_retrain: bool, reason: str, drift_score: float):
         "drift_score": drift_score,
         "evaluated_at": datetime.now().isoformat()
     }
-    os.makedirs(BASE_DIR / "reports", exist_ok=True)
+    # ✅ Utiliser le bon path (même dossier que DRIFT_DECISION_PATH)
+    os.makedirs(DRIFT_DECISION_PATH.parent, exist_ok=True)
+    
     with open(DRIFT_DECISION_PATH, 'w') as f:
         json.dump(decision, f, indent=2)
     
