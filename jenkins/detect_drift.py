@@ -61,7 +61,13 @@ def detect_drift():
     # Rapport de Data Drift
     report = Report(metrics=[DataDriftPreset()])
     report.run(reference_data=ref_df, current_data=curr_df)
-    report.save_html(str(DRIFT_REPORT_PATH))
+    
+    try:
+        report.save_html(str(DRIFT_REPORT_PATH))
+    except AttributeError:
+        # Fallback pour d'autres versions d'Evidently
+        report.save(str(DRIFT_REPORT_PATH))
+        
     print(f"📊 Drift report saved to {DRIFT_REPORT_PATH}")
 
     # Extraire les résultats
