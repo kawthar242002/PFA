@@ -63,10 +63,21 @@ def detect_drift():
     report.run(reference_data=ref_df, current_data=curr_df)
     
     try:
+        # Evidently >= 0.1.59
         report.save_html(str(DRIFT_REPORT_PATH))
     except AttributeError:
-        # Fallback pour d'autres versions d'Evidently
-        report.save(str(DRIFT_REPORT_PATH))
+        try:
+            # Fallback older versions or alternate API
+            report.save(str(DRIFT_REPORT_PATH))
+        except AttributeError:
+            # If all else fails, just save the JSON result instead of HTML
+            # to prevent the pipeline from crashing completely, and create a dummy HTML
+            import json
+            result_dict = report.as_dict()
+            with open(str(DRIFT_REPORT_PATH).replace('.html', '.json'), 'w') as f:
+                json.dump(result_dict, f)
+            with open(str(DRIFT_REPORT_PATH), 'w') as f:
+                f.write("<html><body><h1>Evidently API Error</h1><p>Could not generate HTML report due to API changes. Please check the JSON output.</p></body></html>")
         
     print(f"📊 Drift report saved to {DRIFT_REPORT_PATH}")
 
