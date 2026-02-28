@@ -42,11 +42,17 @@ def detect_drift():
         print("⚠️ No reference data found. Saving current as reference and forcing retraining.")
         with open(REFERENCE_PATH, 'wb') as f:
             pickle.dump(current_data, f)
-        _write_decision(should_retrain=True, reason="no_reference_data", drift_score=1.0)
-        return
-
-    with open(REFERENCE_PATH, 'rb') as f:
-        reference_data = pickle.load(f)
+        
+        # On ne s'arrête plus ici, on définit juste la raison pour forcer l'entrainement.
+        # Les données actuelles deviendront les données de référence pour ce run.
+        reference_data = current_data
+        forced_retrain_reason = "no_reference_data"
+        forced_retrain = True
+    else:
+        with open(REFERENCE_PATH, 'rb') as f:
+            reference_data = pickle.load(f)
+        forced_retrain_reason = None
+        forced_retrain = False
 
     # Préparer DataFrames pour Evidently
     ref_df = pd.DataFrame(reference_data['X_train'])
@@ -80,14 +86,18 @@ def detect_drift():
         print(f"🏆 Champion ROC-AUC at training time: {champion_roc:.4f}")
 
     # Décision finale
-    should_retrain = dataset_drifted or drift_score > DRIFT_THRESHOLD
-    reason = []
-    if dataset_drifted:
-        reason.append(f"dataset_drift_detected")
-    if drift_score > DRIFT_THRESHOLD:
-        reason.append(f"drift_score_{drift_score:.2%}_above_threshold")
-    if not reason:
-        reason.append("no_significant_drift")
+    if forced_retrain:
+        should_retrain = True
+        reason = [forced_retrain_reason]
+    else:
+        should_retrain = dataset_drifted or drift_score > DRIFT_THRESHOLD
+        reason = []
+        if dataset_drifted:
+            reason.append(f"dataset_drift_detected")
+        if drift_score > DRIFT_THRESHOLD:
+            reason.append(f"drift_score_{drift_score:.2%}_above_threshold")
+        if not reason:
+            reason.append("no_significant_drift")
 
     _write_decision(
         should_retrain=should_retrain,
