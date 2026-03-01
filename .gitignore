@@ -18,7 +18,6 @@ __pycache__/
 venv/
 env/
 ENV/
-testing/.venv_deepchecks/
 
 ##################################
 # 🔐 SECRETS
@@ -26,46 +25,38 @@ testing/.venv_deepchecks/
 .env
 .env.*
 !.env.example
-backend/.env
-frontend/.env.local
 
 ##################################
 # 📊 ML / DATA SCIENCE
 ##################################
 
-# MLflow local tracking
+# MLflow
 mlruns/
+
+# DVC cache
+.dvc/cache/
 
 # Jupyter
 .ipynb_checkpoints/
 
-# CatBoost auto-generated files
-notebooks/catboost_info/
-
 ##################################
-# 📦 DATA (tracked with DVC)
+# 📦 DATA & MODELS (Large files)
+# 👉 gérés par DVC
 ##################################
-
-# Ignore everything inside data/
-data/**/*.csv
-
-# But keep DVC pointer files (must be committed to Git)
-!data/**/*.dvc
-
-# Ignore generated artifacts
+data/
 artifacts/
 models/
 
-# Ignore pickle models (except if tracked by DVC)
+# Modèles pickle
 *.pkl
 
 ##################################
 # ⚛️ FRONTEND — Next.js
 ##################################
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/build/
+node_modules/
+.next/
+out/
+build/
 
 # Logs npm/yarn
 npm-debug.log*
@@ -83,6 +74,7 @@ htmlcov/
 # 🐳 DOCKER
 ##################################
 *.tar
+*.log
 
 ##################################
 # 🧪 JENKINS
@@ -110,11 +102,11 @@ dist/
 *.tmp
 *.bak
 *.cache
-frontend/node_modules/ 
-frontend/.next/
-################################## # ⚛️ FRONTEND — Next.js ################################## 
-node_modules/ 
-.next/ 
-out/ 
-build/
+
+# Testing venv
+testing/.venv_testing/
+# CatBoost
+catboost_info/
+notebooks/catboost_info/
+/data
 /artifacts
