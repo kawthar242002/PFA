@@ -4,8 +4,7 @@ pipeline {
     environment {
         DAGSHUB_TOKEN            = credentials('dagshub-token')
         MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
-        MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
-        DAGSHUB_TOKEN            = "${DAGSHUB_TOKEN}"
+        MLFLOW_TRACKING_PASSWORD = credentials('dagshub-token')
         MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
         DAGSHUB_USERNAME         = 'MLOps_PFA'
         DAGSHUB_REPO_NAME        = 'PFA'
