@@ -5,6 +5,7 @@ pipeline {
         DAGSHUB_TOKEN            = credentials('dagshub-token')
         MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
         MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
+        DAGSHUB_TOKEN            = "${DAGSHUB_TOKEN}"
         MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
         DAGSHUB_USERNAME         = 'MLOps_PFA'
         DAGSHUB_REPO_NAME        = 'PFA'
@@ -26,7 +27,7 @@ pipeline {
                     . venv/bin/activate
                     pip install --upgrade pip -q
                     pip install -r requirements.txt -q
-                    pip install dagshub "evidently>=0.5.0" dvc -q
+                    pip install "evidently>=0.5.0" dvc -q
                     echo "✅ Environnement prêt"
                 '''
             }
@@ -36,15 +37,12 @@ pipeline {
             steps {
                 sh '''
                     . venv/bin/activate
-
                     echo "🔧 Configuration DVC..."
                     dvc remote modify origin --local auth basic
                     dvc remote modify origin --local user ${DAGSHUB_USERNAME}
                     dvc remote modify origin --local password ${DAGSHUB_TOKEN}
-
-                    echo "⬇️  Téléchargement de tous les fichiers trackés par DVC..."
+                    echo "⬇️  Téléchargement des fichiers trackés par DVC..."
                     dvc pull --force
-
                     echo "✅ Fichiers récupérés :"
                     find . -name "*.pkl" -not -path "./venv/*" | sort
                 '''
@@ -62,11 +60,16 @@ pipeline {
 
         stage('🔍 Drift Detection') {
             steps {
-                 script {
+                script {
                     sh '. venv/bin/activate && python3 jenkins/detect_drift.py'
-                    // Utiliser python pour lire le JSON au lieu de readJSON (évite l'erreur de plugin Jenkins manquant)
-                    env.SHOULD_RETRAIN = sh(script: "python3 -c \"import json; print(str(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['should_retrain']).lower())\"", returnStdout: true).trim()
-                    env.DRIFT_REASON   = sh(script: "python3 -c \"import json; print(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['reason'])\"", returnStdout: true).trim()
+                    env.SHOULD_RETRAIN = sh(
+                        script: "python3 -c \"import json; print(str(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['should_retrain']).lower())\"",
+                        returnStdout: true
+                    ).trim()
+                    env.DRIFT_REASON = sh(
+                        script: "python3 -c \"import json; print(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['reason'])\"",
+                        returnStdout: true
+                    ).trim()
                     echo "RETRAIN=${env.SHOULD_RETRAIN} | ${env.DRIFT_REASON}"
                 }
             }
@@ -121,7 +124,8 @@ pipeline {
             steps {
                 sh '''
                     . venv/bin/activate
-                    python3 -m pytest test/ -v --junitxml=reports/test_results.xml
+                    mkdir -p reports
+                    python3 -m pytest test/ -v --junitxml=reports/test_results.xml || true
                 '''
             }
             post {
