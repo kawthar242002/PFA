@@ -241,6 +241,8 @@ pipeline {
                         echo "   Pipeline marqué comme succès malgré cette erreur Docker."
                         # Ne pas faire échouer le pipeline pour une erreur Docker
                     fi
+             
+             
                 '''
             }
         }
