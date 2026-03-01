@@ -26,7 +26,7 @@ pipeline {
                     . venv/bin/activate
                     pip install --upgrade pip -q
                     pip install -r requirements.txt -q
-                    pip install "evidently>=0.5.0" dvc -q
+                    pip install "evidently>=0.5.0" dvc -q --upgrade
                     echo "✅ Environnement prêt"
                 '''
             }
@@ -48,25 +48,53 @@ pipeline {
             }
         }
 
-        stage('🔄 Restore Reference Data') {
+        stage('🔄 Restore Persistent Artifacts') {
             steps {
                 sh '''
-                    PERSISTENT_REF=/var/jenkins_home/mlops_reference/reference_data.pkl
-                    LOCAL_REF=artifacts/preprocessing/reference_data.pkl
-                    mkdir -p /var/jenkins_home/mlops_reference
+                    PERSISTENT_DIR=/var/jenkins_home/mlops_reference
+                    mkdir -p "$PERSISTENT_DIR"
                     mkdir -p artifacts/preprocessing
+                    mkdir -p artifacts/jenkins
+
+                    # ── Restore reference_data.pkl ──────────────────────────
+                    PERSISTENT_REF="$PERSISTENT_DIR/reference_data.pkl"
+                    LOCAL_REF=artifacts/preprocessing/reference_data.pkl
 
                     if [ -f "$PERSISTENT_REF" ]; then
-                        echo "✅ Reference data found in persistent storage — restoring..."
+                        echo "✅ reference_data.pkl restored from persistent storage."
                         cp "$PERSISTENT_REF" "$LOCAL_REF"
                     elif [ -f "$LOCAL_REF" ]; then
-                        echo "✅ Reference data found via DVC pull."
+                        echo "✅ reference_data.pkl found via DVC — saving to persistent storage."
                         cp "$LOCAL_REF" "$PERSISTENT_REF"
                     else
-                        echo "⚠️  No reference data anywhere — initialising from preprocessed_data (first run)..."
+                        echo "⚠️  No reference data — initialising from preprocessed_data (first run)."
                         cp artifacts/preprocessing/preprocessed_data.pkl "$LOCAL_REF"
                         cp "$LOCAL_REF" "$PERSISTENT_REF"
-                        echo "✅ Reference data initialised."
+                    fi
+
+                    # ── Restore champion model ──────────────────────────────
+                    PERSISTENT_MODEL="$PERSISTENT_DIR/production.pkl"
+                    CHAMPION_JSON="$PERSISTENT_DIR/champion.json"
+                    LOCAL_MODEL_DIR=artifacts/mlflow/Best_Fraud_lightgbm
+                    mkdir -p "$LOCAL_MODEL_DIR"
+
+                    if [ -f "$PERSISTENT_MODEL" ]; then
+                        echo "✅ Champion model restored from persistent storage."
+                        cp "$PERSISTENT_MODEL" "$LOCAL_MODEL_DIR/production.pkl"
+                        # Restore to all known variants
+                        for variant in Best_Fraud_LightGBM Best_Fraud_lightgbm Best_Fraud_XGBoost Best_Fraud_xgboost Best_Fraud_RandomForest Best_Fraud_CatBoost; do
+                            mkdir -p "artifacts/mlflow/$variant"
+                            cp "$PERSISTENT_MODEL" "artifacts/mlflow/$variant/production.pkl"
+                        done
+                    else
+                        echo "⚠️  No champion model in persistent storage yet (first run)."
+                    fi
+
+                    # ── Restore champion.json ───────────────────────────────
+                    mkdir -p artifacts/jenkins
+                    if [ -f "$CHAMPION_JSON" ]; then
+                        echo "✅ champion.json restored."
+                        cp "$CHAMPION_JSON" artifacts/jenkins/champion.json
                     fi
                 '''
             }
@@ -139,6 +167,27 @@ pipeline {
                 sh '''
                     . venv/bin/activate
                     python3 jenkins/champion_challenger.py
+
+                    # Persist champion model and json for future builds
+                    PERSISTENT_DIR=/var/jenkins_home/mlops_reference
+                    mkdir -p "$PERSISTENT_DIR"
+
+                    # Find and persist the promoted model
+                    CHAMPION_MODEL=$(find artifacts/mlflow -name "production.pkl" | head -1)
+                    if [ -n "$CHAMPION_MODEL" ]; then
+                        cp "$CHAMPION_MODEL" "$PERSISTENT_DIR/production.pkl"
+                        echo "✅ Champion model persisted to $PERSISTENT_DIR"
+                        # Copy to all variant dirs
+                        for variant in Best_Fraud_LightGBM Best_Fraud_lightgbm Best_Fraud_XGBoost Best_Fraud_xgboost Best_Fraud_RandomForest Best_Fraud_CatBoost; do
+                            mkdir -p "artifacts/mlflow/$variant"
+                            cp "$CHAMPION_MODEL" "artifacts/mlflow/$variant/production.pkl"
+                        done
+                    fi
+
+                    if [ -f artifacts/jenkins/champion.json ]; then
+                        cp artifacts/jenkins/champion.json "$PERSISTENT_DIR/champion.json"
+                        echo "✅ champion.json persisted."
+                    fi
                 '''
             }
         }
