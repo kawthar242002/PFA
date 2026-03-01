@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copier le fichier requirements.txt
-COPY backend/src/requirements.txt .
+COPY backend/requirements.txt .
 
 # Créer un virtual environment et installer les dépendances
 RUN python -m venv /opt/venv
