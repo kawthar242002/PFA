@@ -111,7 +111,7 @@ def promote_challenger(challenger_run, champion):
     # Save to all case variants — test hardcodes "Best_Fraud_lightgbm" (lowercase)
     for alt_dir in [
         BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM",
-        BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_lightgbm",
+        BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM",
         BASE_DIR / "artifacts" / "mlflow" / f"Best_Fraud_{model_name.lower()}",
     ]:
         alt_dir.mkdir(parents=True, exist_ok=True)
