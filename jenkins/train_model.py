@@ -79,11 +79,11 @@ def train_and_track():
 
     # 2. Définition des modèles
     baseline_models = {
-        'RandomForest': RandomForestClassifier(n_estimators=50,max_depth=10, random_state=42, n_jobs=-1),
-        'XGBoost': XGBClassifier(n_estimators=100, random_state=42, n_jobs=-1, eval_metric='logloss'),
-        'LightGBM': LGBMClassifier(n_estimators=100, random_state=42, n_jobs=-1, verbose=-1),
-        'CatBoost': CatBoostClassifier(iterations=100, random_state=42, verbose=0)
-    }
+    'RandomForest': RandomForestClassifier(n_estimators=50, max_depth=10, class_weight='balanced', random_state=42, n_jobs=-1),
+    'XGBoost': XGBClassifier(n_estimators=100, random_state=42, n_jobs=-1, eval_metric='logloss', scale_pos_weight=677),
+    'LightGBM': LGBMClassifier(n_estimators=100, random_state=42, n_jobs=-1, verbose=-1, class_weight='balanced'),
+    'CatBoost': CatBoostClassifier(iterations=100, random_state=42, verbose=0, auto_class_weights='Balanced')
+}
 
     # 3. Entraînement et Tracking
     run_timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
