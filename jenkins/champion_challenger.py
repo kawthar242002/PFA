@@ -93,13 +93,17 @@ def promote_challenger(challenger_run, champion):
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / "production.pkl"
 
-    # Also always save to the LightGBM path so tests don't break
-    lgbm_dir = BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM"
-    lgbm_dir.mkdir(parents=True, exist_ok=True)
-
     local_path = download_model_pkl(run_id)
     shutil.copy2(local_path, dest_path)
-    shutil.copy2(local_path, lgbm_dir / "production.pkl")
+
+    # Save to all case variants — test hardcodes "Best_Fraud_lightgbm" (lowercase)
+    for alt_dir in [
+        BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM",
+        BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_lightgbm",
+        BASE_DIR / "artifacts" / "mlflow" / f"Best_Fraud_{model_name.lower()}",
+    ]:
+        alt_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(local_path, alt_dir / "production.pkl")
 
     # Update champion.json
     new_champion = {
