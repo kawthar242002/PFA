@@ -30,7 +30,7 @@ pipeline {
                         pip install --upgrade pip
                         pip install -r requirements.txt
                         pip install dagshub evidently dvc
-                        dvc remote modify dagshub --local user PFA_MLOps
+                        dvc remote modify dagshub --local user MLOps_PFA
                         dvc remote modify dagshub --local password ${DAGSHUB_TOKEN}
                         dvc pull data/raws/fraud_600k.csv --jobs 1
                         dvc pull data/raws/new_data.csv --jobs 1
@@ -72,7 +72,7 @@ pipeline {
                     echo 'Drift détecté ! Starting Model Training...'
                     sh '''
                         . venv/bin/activate
-                        export MLFLOW_TRACKING_USERNAME=PFA_MLOps
+                        export MLFLOW_TRACKING_USERNAME=MLOps_PFA
                         export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
                         export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
                         python3 jenkins/train_model.py
@@ -90,7 +90,7 @@ pipeline {
                     echo 'Registering and Loading Best Model...'
                     sh '''
                         . venv/bin/activate
-                        export MLFLOW_TRACKING_USERNAME=PFA_MLOps
+                        export MLFLOW_TRACKING_USERNAME=MLOps_PFA
                         export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
                         export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
                         python3 jenkins/register_best_model.py
