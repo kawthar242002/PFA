@@ -11,6 +11,8 @@ from lightgbm import LGBMClassifier
 from catboost import CatBoostClassifier
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score
 from dotenv import load_dotenv
+import numpy as np
+
 
 # --- Configuration ---
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -69,6 +71,11 @@ def train_and_track():
     y_test = data['y_test']
 
     print(f"Data loaded. Train shape: {X_train.shape}")
+
+    print(f"y_train distribution: {np.bincount(y_train.astype(int))}")
+    print(f"y_test distribution: {np.bincount(y_test.astype(int))}")
+    print(f"Fraud rate train: {y_train.mean():.4f}")
+    print(f"Fraud rate test: {y_test.mean():.4f}")
 
     # 2. Définition des modèles
     baseline_models = {
