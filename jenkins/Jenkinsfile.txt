@@ -115,22 +115,26 @@ pipeline {
         }
 
         stage('Build and Deploy') {
-            when {
-                expression { env['DRIFT_DETECTED'] == 'true' }
-            }
-            steps {
-                script {
-                    echo 'Building and Deploying with Docker Compose...'
-                    sh '''
-                        ls -la artifacts/mlflow/Best_Fraud_LightGBM/1.0.0/
-                        docker image rm mlops-fraud-detection-api || true
-                        docker image rm mlops-fraud-detection-frontend || true
-                        docker compose down --remove-orphans || true
-                        docker compose up -d --build
-                    '''
-                }
-            }
+    when {
+        expression { env['DRIFT_DETECTED'] == 'true' }
+    }
+    steps {
+        script {
+            echo 'Building and Deploying with Docker Compose...'
+            sh '''
+                ls -la artifacts/mlflow/Best_Fraud_LightGBM/1.0.0/
+                docker stop fraud_detection_api || true
+                docker rm fraud_detection_api || true
+                docker stop fraud_detection_frontend || true
+                docker rm fraud_detection_frontend || true
+                docker image rm mlops-fraud-detection-api || true
+                docker image rm mlops-fraud-detection-frontend || true
+                docker compose down --remove-orphans || true
+                docker compose up -d --build
+            '''
         }
+    }
+}
     }
 
     post {
