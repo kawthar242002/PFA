@@ -84,6 +84,18 @@ def download_model_pkl(run_id: str) -> str:
         pass
     raise FileNotFoundError(f"No .pkl artifact found for run {run_id}")
 
+def _persist_reference():
+    """Copy reference_data.pkl to persistent Jenkins volume so it survives across builds."""
+    PERSISTENT_DIR = Path("/var/jenkins_home/mlops_reference")
+    PERSISTENT_PATH = PERSISTENT_DIR / "reference_data.pkl"
+    try:
+        PERSISTENT_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(REFERENCE_DATA_PATH), str(PERSISTENT_PATH))
+        print(f"✅ Reference data persisted to {PERSISTENT_PATH}")
+    except Exception as e:
+        print(f"⚠️  Could not persist reference data (non-blocking): {e}")
+
+
 def promote_challenger(challenger_run, champion):
     run_id     = challenger_run.run_id
     model_name = challenger_run['params.model_name']
@@ -123,6 +135,9 @@ def promote_challenger(challenger_run, champion):
         current_data = pickle.load(f)
     with open(REFERENCE_DATA_PATH, 'wb') as f:
         pickle.dump(current_data, f)
+
+    # Save to persistent Jenkins volume so next build can restore it
+    _persist_reference()
 
     print(f"✅ New Champion promoted: {model_name} (ROC-AUC: {roc_auc:.4f})")
     return new_champion

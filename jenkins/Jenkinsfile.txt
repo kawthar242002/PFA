@@ -41,9 +41,33 @@ pipeline {
                     dvc remote modify origin --local user ${DAGSHUB_USERNAME}
                     dvc remote modify origin --local password ${DAGSHUB_TOKEN}
                     echo "⬇️  Téléchargement des fichiers trackés par DVC..."
-                    dvc pull --force
+                    dvc pull --force || true
                     echo "✅ Fichiers récupérés :"
                     find . -name "*.pkl" -not -path "./venv/*" | sort
+                '''
+            }
+        }
+
+        stage('🔄 Restore Reference Data') {
+            steps {
+                sh '''
+                    PERSISTENT_REF=/var/jenkins_home/mlops_reference/reference_data.pkl
+                    LOCAL_REF=artifacts/preprocessing/reference_data.pkl
+                    mkdir -p /var/jenkins_home/mlops_reference
+                    mkdir -p artifacts/preprocessing
+
+                    if [ -f "$PERSISTENT_REF" ]; then
+                        echo "✅ Reference data found in persistent storage — restoring..."
+                        cp "$PERSISTENT_REF" "$LOCAL_REF"
+                    elif [ -f "$LOCAL_REF" ]; then
+                        echo "✅ Reference data found via DVC pull."
+                        cp "$LOCAL_REF" "$PERSISTENT_REF"
+                    else
+                        echo "⚠️  No reference data anywhere — initialising from preprocessed_data (first run)..."
+                        cp artifacts/preprocessing/preprocessed_data.pkl "$LOCAL_REF"
+                        cp "$LOCAL_REF" "$PERSISTENT_REF"
+                        echo "✅ Reference data initialised."
+                    fi
                 '''
             }
         }
