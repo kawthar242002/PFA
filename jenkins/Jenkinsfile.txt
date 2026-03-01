@@ -30,7 +30,7 @@ pipeline {
                         pip install --upgrade pip
                         pip install -r requirements.txt
                         pip install dagshub evidently dvc
-                        dvc remote modify dagshub --local user MLOps_PFA
+                        dvc remote modify origin --local user MLOps_PFA
                         dvc remote modify dagshub --local password ${DAGSHUB_TOKEN}
                         dvc pull data/raws/fraud_600k.csv --jobs 1
                         dvc pull data/raws/new_data.csv --jobs 1
