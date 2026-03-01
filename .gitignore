@@ -104,7 +104,8 @@ dist/
 *.cache
 
 # Testing venv
-testing/.venv_testing/
+testing/.venv_deepchecks/
+
 # CatBoost
 catboost_info/
 notebooks/catboost_info/

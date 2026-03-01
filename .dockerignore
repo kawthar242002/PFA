@@ -1,4 +1,3 @@
-
 # Frontend
 frontend/node_modules
 frontend/.next
@@ -16,17 +15,19 @@ backend/.venv
 backend/**/__pycache__
 backend/mlruns
 
-# Data & Models (gros fichiers - montés via volumes)
+# Gros fichiers inutiles dans Docker
+artifacts/preprocessing/preprocessed_data.pkl
 data/
-mlflow/
-artifacts/mlflow/
 
-# General
+# Git & DVC
+.dvc/
 .git
 .gitignore
+
+# General
 *.log
 .DS_Store
 **/__pycache__
-*/.pyc
+**/*.pyc
 **/.venv
 **/node_modules

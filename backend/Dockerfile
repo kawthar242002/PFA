@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copier le fichier requirements.txt
-COPY backend/requirements.txt .
+COPY backend/src/requirements.txt .
 
 # Créer un virtual environment et installer les dépendances
 RUN python -m venv /opt/venv
@@ -30,7 +30,7 @@ FROM python:3.12-slim
 
 # Metadata labels
 LABEL maintainer="PFA Fraud Detection Team"
-LABEL description="API Backend pour la détection de fraude"
+LABEL description="API Backend pour la détection de fraude avec MLflow"
 LABEL version="1.0.0"
 
 # Installer uniquement les bibliothèques système nécessaires au runtime
@@ -52,40 +52,28 @@ COPY --from=builder /opt/venv /opt/venv
 # Copier le code source de l'application
 COPY --chown=appuser:appuser backend/src/ /app/backend/src/
 
-# Copier les artifacts (processors, encoders, scalers)
+# Copier les artifacts
 COPY --chown=appuser:appuser artifacts/ /app/artifacts/
 
-# Créer le répertoire pour le model registry (sera monté via volume)
-RUN mkdir -p /app/model_registry && chown appuser:appuser /app/model_registry
-
-# Créer le répertoire pour les logs
-RUN mkdir -p /app/logs && chown appuser:appuser /app/logs
+# Copier le modèle directement dans l'image
+COPY --chown=appuser:appuser artifacts/mlflow/Best_Fraud_LightGBM/1.0.0/ /app/model_registry/
 
 # Configurer les variables d'environnement
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH="/app/backend/src:/app" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
     MODEL_REGISTRY_DIR=/app/model_registry \
-    PROCESSORS_DIR=/app/artifacts/processors \
-    # Désactiver la télémétrie MLflow
-    MLFLOW_DISABLE_ENV_CREATION=True \
-    MLFLOW_ENABLE_PROXY_MLFLOW_ARTIFACTS=False
+    PROCESSORS_DIR=/app/artifacts/preprocessing
 
 # Exposer le port de l'API
 EXPOSE 8000
 
 # Healthcheck pour vérifier que l'API est opérationnelle
-HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
 # Passer à l'utilisateur non-root
 USER appuser
 
-# CORRECTION : Utiliser le chemin de module correct avec PYTHONPATH défini
-CMD ["uvicorn", "backend.src.api:app", \
-     "--host", "0.0.0.0", \
-     "--port", "8000", \
-     "--workers", "1", \
-     "--log-level", "info", \
-     "--access-log"]
+# Commande pour lancer l'application
+CMD ["uvicorn", "backend.src.api:app", "--host", "0.0.0.0", "--port", "8000"]

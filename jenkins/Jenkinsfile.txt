@@ -2,258 +2,159 @@ pipeline {
     agent any
 
     environment {
-        DAGSHUB_TOKEN            = credentials('dagshub-token')
+        DAGSHUB_TOKEN = credentials('dagshub-token')
         MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
-        MLFLOW_TRACKING_PASSWORD = credentials('dagshub-token')
-        MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
-        DAGSHUB_USERNAME         = 'MLOps_PFA'
-        DAGSHUB_REPO_NAME        = 'PFA'
+        MLFLOW_TRACKING_PASSWORD = '${DAGSHUB_TOKEN}'
+        MLFLOW_TRACKING_URI = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
     }
 
     stages {
-
-        stage('📥 Checkout') {
+        stage('Checkout') {
             steps {
-                checkout scm
-                echo "✅ Code récupéré depuis DagsHub"
+                retry(3) {
+                    checkout scm
+                }
+                sh 'rm -f artifacts/jenkins/drift_result.txt'
             }
         }
 
-        stage('🐍 Setup Environment') {
-            steps {
-                sh '''
-                    python3 -m venv venv
-                    . venv/bin/activate
-                    pip install --upgrade pip -q
-
-                    pip install -r requirements.txt -q
-
-                    # FIX: installer evidently CORRECTEMENT avec le bon module
-                    # "No module named evidently.report" = ancienne version installée
-                    # On force la réinstallation >= 0.5.0
-                    pip install "evidently>=0.5.0" --upgrade -q
-
-                    pip install dvc -q --upgrade
-
-                    # Vérification que evidently.report est bien disponible
-                    python3 -c "from evidently.report import Report; print('✅ evidently.report OK')" || \
-                        echo "⚠️  evidently.report non disponible — fallback KS test sera utilisé"
-
-                    echo "✅ Environnement prêt"
-                '''
-            }
-        }
-
-        stage('📦 Pull Data (DVC)') {
-            steps {
-                sh '''
-                    . venv/bin/activate
-                    echo "🔧 Configuration DVC..."
-                    dvc remote modify origin --local auth basic
-                    dvc remote modify origin --local user ${DAGSHUB_USERNAME}
-                    dvc remote modify origin --local password ${DAGSHUB_TOKEN}
-                    echo "⬇️  Téléchargement des fichiers trackés par DVC..."
-                    dvc pull --force || echo "⚠️  DVC pull warning — continuons"
-                    echo "✅ Fichiers récupérés :"
-                    find . -name "*.pkl" -not -path "./venv/*" | sort || true
-                '''
-            }
-        }
-
-        stage('🔄 Restore Persistent Artifacts') {
-            steps {
-                sh '''
-                    PERSISTENT_DIR=/var/jenkins_home/mlops_reference
-                    mkdir -p "$PERSISTENT_DIR"
-                    mkdir -p artifacts/preprocessing
-                    mkdir -p artifacts/jenkins
-
-                    # ── Restore reference_data.pkl ──────────────────────────
-                    PERSISTENT_REF="$PERSISTENT_DIR/reference_data.pkl"
-                    LOCAL_REF=artifacts/preprocessing/reference_data.pkl
-
-                    if [ -f "$PERSISTENT_REF" ]; then
-                        echo "✅ reference_data.pkl restored from persistent storage."
-                        cp "$PERSISTENT_REF" "$LOCAL_REF"
-                    elif [ -f "$LOCAL_REF" ]; then
-                        echo "✅ reference_data.pkl found via DVC — saving to persistent storage."
-                        cp "$LOCAL_REF" "$PERSISTENT_REF"
-                    else
-                        echo "⚠️  No reference data — using preprocessed_data as first reference."
-                        if [ -f "artifacts/preprocessing/preprocessed_data.pkl" ]; then
-                            cp artifacts/preprocessing/preprocessed_data.pkl "$LOCAL_REF"
-                            cp "$LOCAL_REF" "$PERSISTENT_REF"
-                        else
-                            echo "❌ No preprocessed_data.pkl found!"
-                        fi
-                    fi
-
-                    # ── Restore champion model ──────────────────────────────
-                    PERSISTENT_MODEL="$PERSISTENT_DIR/production.pkl"
-                    CHAMPION_JSON="$PERSISTENT_DIR/champion.json"
-
-                    if [ -f "$PERSISTENT_MODEL" ]; then
-                        echo "✅ Champion model restored from persistent storage."
-                        for variant in Best_Fraud_LightGBM Best_Fraud_lightgbm Best_Fraud_XGBoost Best_Fraud_xgboost Best_Fraud_RandomForest Best_Fraud_CatBoost; do
-                            mkdir -p "artifacts/mlflow/$variant"
-                            cp "$PERSISTENT_MODEL" "artifacts/mlflow/$variant/production.pkl"
-                        done
-                    else
-                        echo "⚠️  No champion model in persistent storage yet (first run)."
-                    fi
-
-                    if [ -f "$CHAMPION_JSON" ]; then
-                        echo "✅ champion.json restored."
-                        cp "$CHAMPION_JSON" artifacts/jenkins/champion.json
-                    fi
-                '''
-            }
-        }
-
-        stage('✅ Data Validation') {
-            steps {
-                sh '''
-                    . venv/bin/activate
-                    python3 jenkins/validate_data.py
-                '''
-            }
-        }
-
-        stage('🔍 Drift Detection') {
+        stage('Setup Environment') {
             steps {
                 script {
-                    sh '. venv/bin/activate && python3 jenkins/detect_drift.py'
+                    echo 'Creating Virtual Environment...'
+                    sh '''
+                        if [ ! -d "venv" ]; then
+                            python3 -m venv venv
+                        fi
+                        . venv/bin/activate
+                        pip install --upgrade pip
+                        pip install -r requirements.txt
+                        pip install dagshub evidently dvc
+                        dvc remote modify dagshub --local user PFA_MLOps
+                        dvc remote modify dagshub --local password ${DAGSHUB_TOKEN}
+                        dvc pull data/raws/fraud_600k.csv --jobs 1
+                        dvc pull data/raws/new_data.csv --jobs 1
+                        dvc pull artifacts/preprocessing/ --jobs 1
+                    '''
+                }
+            }
+        }
 
-                    env.SHOULD_RETRAIN = sh(
-                        script: "python3 -c \"import json; d=json.load(open('artifacts/jenkins/reports/drift_decision.json')); print('true' if d['should_retrain'] else 'false')\"",
+        stage('Data Drift Detection') {
+            steps {
+                script {
+                    echo 'Checking for Data Drift...'
+                    sh '''
+                        . venv/bin/activate
+                        python3 jenkins/drift_detection.py
+                    '''
+
+                    sh 'ls -la artifacts/jenkins/'
+
+                    def rawContent = sh(
+                        script: 'cat artifacts/jenkins/drift_result.txt | tr -d "\\n\\r "',
                         returnStdout: true
                     ).trim()
 
-                    env.DRIFT_REASON = sh(
-                        script: "python3 -c \"import json; print(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['reason'])\"",
-                        returnStdout: true
-                    ).trim()
-
-                    echo "RETRAIN=${env.SHOULD_RETRAIN} | ${env.DRIFT_REASON}"
-                }
-            }
-            post {
-                always {
-                    publishHTML([
-                        reportDir            : 'artifacts/jenkins/reports',
-                        reportFiles          : 'drift_report.html',
-                        reportName           : '📊 Evidently Drift Report',
-                        keepAll              : true,
-                        alwaysLinkToLastBuild: true,
-                        allowMissing         : true
-                    ])
+                    echo "Raw drift result: '${rawContent}'"
+                    env['DRIFT_DETECTED'] = rawContent
+                    echo "DRIFT_DETECTED = ${env['DRIFT_DETECTED']}"
                 }
             }
         }
 
-        stage('🚀 Continuous Training') {
+        stage('Continuous Training') {
             when {
-                expression { return env.SHOULD_RETRAIN == 'true' }
+                expression { env['DRIFT_DETECTED'] == 'true' }
             }
             steps {
-                sh '''
-                    . venv/bin/activate
-                    python3 jenkins/train_model.py
-                '''
-            }
-        }
-
-        stage('⏭️ Skip Training') {
-            when {
-                expression { return env.SHOULD_RETRAIN == 'false' }
-            }
-            steps {
-                echo "✅ Pas de drift détecté. Champion conservé en production."
-            }
-        }
-
-        stage('⚔️ Champion/Challenger') {
-            when {
-                expression { return env.SHOULD_RETRAIN == 'true' }
-            }
-            steps {
-                sh '''
-                    . venv/bin/activate
-                    python3 jenkins/champion_challenger.py
-
-                    PERSISTENT_DIR=/var/jenkins_home/mlops_reference
-                    mkdir -p "$PERSISTENT_DIR"
-
-                    CHAMPION_MODEL=$(find artifacts/mlflow -name "production.pkl" | head -1)
-                    if [ -n "$CHAMPION_MODEL" ]; then
-                        cp "$CHAMPION_MODEL" "$PERSISTENT_DIR/production.pkl"
-                        echo "✅ Champion model persisted."
-                        for variant in Best_Fraud_LightGBM Best_Fraud_lightgbm Best_Fraud_XGBoost Best_Fraud_xgboost Best_Fraud_RandomForest Best_Fraud_CatBoost; do
-                            mkdir -p "artifacts/mlflow/$variant"
-                            cp "$CHAMPION_MODEL" "artifacts/mlflow/$variant/production.pkl"
-                        done
-                    fi
-
-                    if [ -f artifacts/jenkins/champion.json ]; then
-                        cp artifacts/jenkins/champion.json "$PERSISTENT_DIR/champion.json"
-                        echo "✅ champion.json persisted."
-                    fi
-
-                    # FIX: mettre à jour reference avec les nouvelles données après promotion
-                    # Pour que le PROCHAIN build compare bien contre les nouvelles données
-                    cp artifacts/preprocessing/preprocessed_data.pkl \
-                       "$PERSISTENT_DIR/reference_data.pkl" || true
-                    echo "✅ Reference data updated to current (post-training)."
-                '''
-            }
-        }
-
-        stage('🧪 Run Tests') {
-            steps {
-                sh '''
-                    . venv/bin/activate
-                    mkdir -p reports
-                    python3 -m pytest test/ -v --junitxml=reports/test_results.xml || true
-                '''
-            }
-            post {
-                always {
-                    junit allowEmptyResults: true,
-                          testResults: 'reports/test_results.xml'
+                script {
+                    echo 'Drift détecté ! Starting Model Training...'
+                    sh '''
+                        . venv/bin/activate
+                        export MLFLOW_TRACKING_USERNAME=PFA_MLOps
+                        export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
+                        export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
+                        python3 jenkins/train_model.py
+                    '''
                 }
             }
         }
 
-        // FIX: Docker socket permission — utiliser "|| true" pour ne pas faire échouer
-        // le pipeline sur une erreur de permission Docker
-        // Solution propre: ajouter jenkins au groupe docker dans le Dockerfile
-        stage('🐳 Build & Deploy') {
+        stage('Register Best Model') {
+            when {
+                expression { env['DRIFT_DETECTED'] == 'true' }
+            }
             steps {
-                sh '''
-                    # FIX: vérifier que docker est accessible avant de lancer
-                    if docker info > /dev/null 2>&1; then
+                script {
+                    echo 'Registering and Loading Best Model...'
+                    sh '''
+                        . venv/bin/activate
+                        export MLFLOW_TRACKING_USERNAME=PFA_MLOps
+                        export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
+                        export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
+                        python3 jenkins/register_best_model.py
+                    '''
+                }
+            }
+        }
+
+        stage('Run Tests') {
+            when {
+                expression { env['DRIFT_DETECTED'] == 'true' }
+            }
+            steps {
+                script {
+                    echo 'Running Fraud Scenario Test...'
+                    sh '''
+                        . venv/bin/activate
+                        python3 test/test_fraud_scenario.py
+                    '''
+                }
+            }
+        }
+
+        stage('Build and Deploy') {
+            when {
+                expression { env['DRIFT_DETECTED'] == 'true' }
+            }
+            steps {
+                script {
+                    echo 'Building and Deploying with Docker Compose...'
+                    sh '''
+                        ls -la artifacts/mlflow/Best_Fraud_LightGBM/1.0.0/
+                        docker image rm mlops-fraud-detection-api || true
+                        docker image rm mlops-fraud-detection-frontend || true
+                        docker compose down --remove-orphans || true
                         docker compose up -d --build
-                    else
-                        echo "⚠️  Docker non accessible (permission denied sur /var/run/docker.sock)"
-                        echo "   → Fix: ajouter dans Dockerfile:"
-                        echo "       RUN groupadd -f docker && usermod -aG docker jenkins"
-                        echo "   → Ou lancer: docker exec <jenkins_container> usermod -aG docker jenkins"
-                        echo "   Pipeline marqué comme succès malgré cette erreur Docker."
-                        # Ne pas faire échouer le pipeline pour une erreur Docker
-                    fi
-             
-             
-                '''
+                    '''
+                }
             }
         }
     }
 
     post {
+        always {
+            script {
+                try {
+                    archiveArtifacts artifacts: 'artifacts/jenkins/drift_report.html', allowEmptyArchive: true
+                } catch (Exception e) {
+                    echo "Archive warning: ${e.message}"
+                }
+                echo 'Pipeline terminé.'
+            }
+        }
         success {
-            echo '✅ Pipeline MLOps complété avec succès!'
+            script {
+                if (env['DRIFT_DETECTED'] == 'true') {
+                    echo 'Pipeline completed : Drift détecté → Modèle réentraîné et déployé !'
+                } else {
+                    echo 'Pipeline completed : Pas de drift → Ancien modèle gardé en production.'
+                }
+            }
         }
         failure {
-            echo '❌ Pipeline échoué. Vérifier les logs.'
+            echo 'Pipeline failed.'
         }
     }
 }

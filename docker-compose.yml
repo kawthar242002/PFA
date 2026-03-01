@@ -8,22 +8,16 @@ services:
   # Service API Backend
   api:
     build:
-      context: .                        # Build depuis la racine du projet
-      dockerfile: backend/Dockerfile    # Chemin vers le Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: fraud_detection_api
     ports:
-      - "8000:8000"                     # Port de l'API
-    volumes:
-      # Monte le model registry en lecture seule
-      - ./artifacts/mlflow/Best_Fraud_LightGBM/1.0.0:/app/model_registry:ro
-      
-      # Monte les processors en lecture seule
-      - ./artifacts/processors:/app/artifacts/processors:ro
+      - "8000:8000"
+
     
     environment:
-      # Variables d'environnement pour l'API
       - MODEL_REGISTRY_DIR=/app/model_registry
-      - PROCESSORS_DIR=/app/artifacts/processors
+      - PROCESSORS_DIR=/app/artifacts/preprocessing
       - PYTHONUNBUFFERED=1
     
     networks:
@@ -41,13 +35,12 @@ services:
   # Service Frontend Next.js
   frontend:
     build:
-      context: .                        # Build depuis la racine du projet
-      dockerfile: frontend/Dockerfile   # Chemin vers le Dockerfile
+      context: .
+      dockerfile: frontend/Dockerfile
     container_name: fraud_detection_frontend
     ports:
-      - "3000:3000"                     # Port du frontend
+      - "3000:3000"
     environment:
-      # URL de l'API pour le navigateur
       - NEXT_PUBLIC_API_URL=http://localhost:8000
     
     networks:
@@ -55,7 +48,7 @@ services:
     
     depends_on:
       api:
-        condition: service_healthy      # Attend que l'API soit healthy
+        condition: service_healthy
     
     restart: unless-stopped
 
