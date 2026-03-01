@@ -112,7 +112,7 @@ pipeline {
             steps {
                 sh '''
                     . venv/bin/activate
-                    python3 jenkins/register_best_model.py
+                    python3 jenkins/champion_challenger.py
                 '''
             }
         }
