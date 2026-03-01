@@ -14,7 +14,7 @@ from api import InferencePreprocessor  # type: ignore
 def load_model():
     """Load the model from the local registry."""
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    model_registry_dir = Path(base_dir) / "artifacts" / "mlflow" / "Best_Fraud_lightgbm"
+    model_registry_dir = Path(base_dir) / "artifacts" / "mlflow" / "Best_Fraud_LightGBM"
     model_path = model_registry_dir / "production.pkl"
 
     if not model_path.exists():
