@@ -1,9 +1,16 @@
 """
 Data Validation — vérifie la qualité des données avant le training
 Échoue le pipeline Jenkins si les données sont invalides.
+
+CORRECTIONS:
+- Fix: import pandas déplacé au top du fichier (évite ImportError silencieux en cours de validation)
+- Fix: meilleur message d'erreur sur exit(1)
+- Fix: ajout vérification que les clés requises existent dans le pickle
 """
+import sys
 import pickle
 import numpy as np
+import pandas as pd
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -13,9 +20,12 @@ load_dotenv(BASE_DIR / '.env')
 DATA_PATH = BASE_DIR / "artifacts" / "preprocessing" / "preprocessed_data.pkl"
 
 # ─── Règles de validation ─────────────────────────────────────────────────────
-MIN_TRAIN_SAMPLES = 1000
-MAX_NAN_RATIO     = 0.05   # 5% max de valeurs manquantes
-MAX_CLASS_IMBALANCE = 0.98  # La classe majoritaire ne peut dépasser 98%
+MIN_TRAIN_SAMPLES   = 1000
+MAX_NAN_RATIO       = 0.05   # 5% max de valeurs manquantes
+MAX_CLASS_IMBALANCE = 0.98   # La classe majoritaire ne peut dépasser 98%
+
+REQUIRED_KEYS = {'X_train', 'X_test', 'y_train', 'y_test'}
+
 
 def validate():
     print("🔎 Validation des données...\n")
@@ -24,10 +34,16 @@ def validate():
     # ── Vérifier que le fichier existe ────────────────────────────────────────
     if not DATA_PATH.exists():
         print(f"❌ ERREUR CRITIQUE: Fichier introuvable → {DATA_PATH}")
-        exit(1)
+        sys.exit(1)
 
     with open(DATA_PATH, 'rb') as f:
         data = pickle.load(f)
+
+    # FIX: vérifier que toutes les clés requises sont présentes
+    missing_keys = REQUIRED_KEYS - set(data.keys())
+    if missing_keys:
+        print(f"❌ ERREUR CRITIQUE: Clés manquantes dans le pickle: {missing_keys}")
+        sys.exit(1)
 
     X_train = data['X_train']
     X_test  = data['X_test']
@@ -47,7 +63,8 @@ def validate():
     # ── Règle 2: Cohérence des dimensions ─────────────────────────────────────
     if X_train.shape[1] != X_test.shape[1]:
         errors.append(
-            f"Dimensions incohérentes: train={X_train.shape[1]} features, test={X_test.shape[1]} features"
+            f"Dimensions incohérentes: train={X_train.shape[1]} features, "
+            f"test={X_test.shape[1]} features"
         )
 
     if len(y_train) != X_train.shape[0]:
@@ -56,7 +73,7 @@ def validate():
         )
 
     # ── Règle 3: Valeurs manquantes ───────────────────────────────────────────
-    import pandas as pd
+    # FIX: import pandas au top du fichier — pas dans la fonction
     nan_ratio_train = pd.DataFrame(X_train).isnull().sum().sum() / X_train.size
     nan_ratio_test  = pd.DataFrame(X_test).isnull().sum().sum() / X_test.size
 
@@ -100,9 +117,10 @@ def validate():
         print(f"\n❌ VALIDATION ÉCHOUÉE — {len(errors)} erreur(s):")
         for err in errors:
             print(f"   • {err}")
-        exit(1)
+        sys.exit(1)
     else:
         print(f"\n✅ Validation réussie — données prêtes pour le training.")
+
 
 if __name__ == "__main__":
     validate()

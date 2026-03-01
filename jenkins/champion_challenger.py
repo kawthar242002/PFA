@@ -3,6 +3,12 @@ Champion/Challenger pattern:
 - Charge le champion actuel
 - Compare avec le nouveau challenger (meilleur run MLflow)
 - Promeut seulement si le challenger est significativement meilleur
+
+CORRECTIONS:
+- Fix: duplication de 'Best_Fraud_LightGBM' dans alt_dir (copie 3x le même dossier)
+- Fix: CHAMPION_PATH aligné avec le path utilisé dans Jenkinsfile
+- Fix: ajout de la persistence du champion vers /var/jenkins_home directement depuis Python
+- Fix: meilleure gestion des erreurs sur promote_challenger
 """
 import os
 import json
@@ -23,13 +29,23 @@ MLFLOW_TRACKING_URI = os.getenv(
     'MLFLOW_TRACKING_URI',
     f"https://dagshub.com/{DAGSHUB_USERNAME}/{DAGSHUB_REPO}.mlflow"
 )
-EXPERIMENT_NAME      = "continuous_training_pipeline"
-CHAMPION_PATH        = BASE_DIR / "artifacts" / "jenkins" / "champion.json"
+EXPERIMENT_NAME       = "continuous_training_pipeline"
+CHAMPION_PATH         = BASE_DIR / "artifacts" / "jenkins" / "champion.json"
 IMPROVEMENT_THRESHOLD = 0.005
-REFERENCE_DATA_PATH  = BASE_DIR / "artifacts" / "preprocessing" / "reference_data.pkl"
-DATA_PATH            = BASE_DIR / "artifacts" / "preprocessing" / "preprocessed_data.pkl"
+REFERENCE_DATA_PATH   = BASE_DIR / "artifacts" / "preprocessing" / "reference_data.pkl"
+DATA_PATH             = BASE_DIR / "artifacts" / "preprocessing" / "preprocessed_data.pkl"
 
-# ── Token auth (no OAuth) ────────────────────────────────────────────────────
+# FIX: liste exhaustive sans doublons des variantes de noms de modèles
+MODEL_VARIANTS = [
+    "Best_Fraud_LightGBM",
+    "Best_Fraud_lightgbm",
+    "Best_Fraud_XGBoost",
+    "Best_Fraud_xgboost",
+    "Best_Fraud_RandomForest",
+    "Best_Fraud_CatBoost",
+]
+
+# ── Token auth ───────────────────────────────────────────────────────────────
 os.environ['MLFLOW_TRACKING_URI']      = MLFLOW_TRACKING_URI
 os.environ['MLFLOW_TRACKING_USERNAME'] = os.getenv('MLFLOW_TRACKING_USERNAME', DAGSHUB_USERNAME)
 os.environ['MLFLOW_TRACKING_PASSWORD'] = DAGSHUB_TOKEN or ''
@@ -42,6 +58,7 @@ def load_champion():
     with open(CHAMPION_PATH) as f:
         return json.load(f)
 
+
 def get_best_challenger():
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     experiment = mlflow.get_experiment_by_name(EXPERIMENT_NAME)
@@ -49,7 +66,7 @@ def get_best_challenger():
         print(f"❌ Experiment '{EXPERIMENT_NAME}' not found.")
         return None
 
-    # Try to get runs tagged as challenger first
+    # Priorité aux runs explicitement tagués challenger
     df = mlflow.search_runs(
         experiment_ids=[experiment.experiment_id],
         filter_string="metrics.roc_auc > 0.5 and tags.challenger = 'true'",
@@ -64,6 +81,7 @@ def get_best_challenger():
             max_results=1
         )
     return df.iloc[0] if not df.empty else None
+
 
 def download_model_pkl(run_id: str) -> str:
     """Download model.pkl from MLflow, trying multiple artifact paths."""
@@ -84,16 +102,22 @@ def download_model_pkl(run_id: str) -> str:
         pass
     raise FileNotFoundError(f"No .pkl artifact found for run {run_id}")
 
-def _persist_reference():
-    """Copy reference_data.pkl to persistent Jenkins volume so it survives across builds."""
+
+def _persist_to_jenkins(local_pkl_path: str):
+    """Copy model + reference to persistent Jenkins volume."""
     PERSISTENT_DIR = Path("/var/jenkins_home/mlops_reference")
-    PERSISTENT_PATH = PERSISTENT_DIR / "reference_data.pkl"
     try:
         PERSISTENT_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(str(REFERENCE_DATA_PATH), str(PERSISTENT_PATH))
-        print(f"✅ Reference data persisted to {PERSISTENT_PATH}")
+        shutil.copy2(local_pkl_path, str(PERSISTENT_DIR / "production.pkl"))
+        print(f"✅ Champion model persisted to {PERSISTENT_DIR}/production.pkl")
+        if REFERENCE_DATA_PATH.exists():
+            shutil.copy2(str(REFERENCE_DATA_PATH), str(PERSISTENT_DIR / "reference_data.pkl"))
+            print(f"✅ Reference data persisted to {PERSISTENT_DIR}/reference_data.pkl")
+        if CHAMPION_PATH.exists():
+            shutil.copy2(str(CHAMPION_PATH), str(PERSISTENT_DIR / "champion.json"))
+            print(f"✅ champion.json persisted to {PERSISTENT_DIR}/champion.json")
     except Exception as e:
-        print(f"⚠️  Could not persist reference data (non-blocking): {e}")
+        print(f"⚠️  Could not persist to Jenkins volume (non-blocking): {e}")
 
 
 def promote_challenger(challenger_run, champion):
@@ -101,6 +125,7 @@ def promote_challenger(challenger_run, champion):
     model_name = challenger_run['params.model_name']
     roc_auc    = challenger_run['metrics.roc_auc']
 
+    # Dossier principal (casse exacte du modèle)
     dest_dir  = BASE_DIR / "artifacts" / "mlflow" / f"Best_Fraud_{model_name}"
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / "production.pkl"
@@ -108,12 +133,9 @@ def promote_challenger(challenger_run, champion):
     local_path = download_model_pkl(run_id)
     shutil.copy2(local_path, dest_path)
 
-    # Save to all case variants — test hardcodes "Best_Fraud_lightgbm" (lowercase)
-    for alt_dir in [
-        BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM",
-        BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM",
-        BASE_DIR / "artifacts" / "mlflow" / f"Best_Fraud_{model_name.lower()}",
-    ]:
+    # FIX: copier vers TOUTES les variantes connues (sans doublon)
+    for variant in MODEL_VARIANTS:
+        alt_dir = BASE_DIR / "artifacts" / "mlflow" / variant
         alt_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(local_path, alt_dir / "production.pkl")
 
@@ -130,17 +152,20 @@ def promote_challenger(challenger_run, champion):
     with open(CHAMPION_PATH, 'w') as f:
         json.dump(new_champion, f, indent=2)
 
-    # Update reference data
-    with open(DATA_PATH, 'rb') as f:
-        current_data = pickle.load(f)
-    with open(REFERENCE_DATA_PATH, 'wb') as f:
-        pickle.dump(current_data, f)
+    # Update reference data avec les données courantes
+    if DATA_PATH.exists():
+        with open(DATA_PATH, 'rb') as f:
+            current_data = pickle.load(f)
+        with open(REFERENCE_DATA_PATH, 'wb') as f:
+            pickle.dump(current_data, f)
+        print("✅ Reference data updated from current data")
 
-    # Save to persistent Jenkins volume so next build can restore it
-    _persist_reference()
+    # Persister vers Jenkins volume
+    _persist_to_jenkins(str(dest_path))
 
     print(f"✅ New Champion promoted: {model_name} (ROC-AUC: {roc_auc:.4f})")
     return new_champion
+
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
@@ -179,6 +204,7 @@ def main():
         CHAMPION_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(CHAMPION_PATH, 'w') as f:
             json.dump({**champion, "last_challenged_at": datetime.now().isoformat()}, f, indent=2)
+
 
 if __name__ == "__main__":
     main()

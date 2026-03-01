@@ -41,9 +41,10 @@ pipeline {
                     dvc remote modify origin --local user ${DAGSHUB_USERNAME}
                     dvc remote modify origin --local password ${DAGSHUB_TOKEN}
                     echo "⬇️  Téléchargement des fichiers trackés par DVC..."
-                    dvc pull --force || true
+                    # FIX: exit code non-bloquant mais on vérifie que les données existent après
+                    dvc pull --force || echo "⚠️  DVC pull warning — continuons"
                     echo "✅ Fichiers récupérés :"
-                    find . -name "*.pkl" -not -path "./venv/*" | sort
+                    find . -name "*.pkl" -not -path "./venv/*" | sort || true
                 '''
             }
         }
@@ -68,20 +69,20 @@ pipeline {
                         cp "$LOCAL_REF" "$PERSISTENT_REF"
                     else
                         echo "⚠️  No reference data — initialising from preprocessed_data (first run)."
-                        cp artifacts/preprocessing/preprocessed_data.pkl "$LOCAL_REF"
-                        cp "$LOCAL_REF" "$PERSISTENT_REF"
+                        if [ -f "artifacts/preprocessing/preprocessed_data.pkl" ]; then
+                            cp artifacts/preprocessing/preprocessed_data.pkl "$LOCAL_REF"
+                            cp "$LOCAL_REF" "$PERSISTENT_REF"
+                        else
+                            echo "❌ No preprocessed_data.pkl found — DVC pull may have failed."
+                        fi
                     fi
 
                     # ── Restore champion model ──────────────────────────────
                     PERSISTENT_MODEL="$PERSISTENT_DIR/production.pkl"
                     CHAMPION_JSON="$PERSISTENT_DIR/champion.json"
-                    LOCAL_MODEL_DIR=artifacts/mlflow/Best_Fraud_lightgbm
-                    mkdir -p "$LOCAL_MODEL_DIR"
 
                     if [ -f "$PERSISTENT_MODEL" ]; then
                         echo "✅ Champion model restored from persistent storage."
-                        cp "$PERSISTENT_MODEL" "$LOCAL_MODEL_DIR/production.pkl"
-                        # Restore to all known variants
                         for variant in Best_Fraud_LightGBM Best_Fraud_lightgbm Best_Fraud_XGBoost Best_Fraud_xgboost Best_Fraud_RandomForest Best_Fraud_CatBoost; do
                             mkdir -p "artifacts/mlflow/$variant"
                             cp "$PERSISTENT_MODEL" "artifacts/mlflow/$variant/production.pkl"
@@ -91,7 +92,6 @@ pipeline {
                     fi
 
                     # ── Restore champion.json ───────────────────────────────
-                    mkdir -p artifacts/jenkins
                     if [ -f "$CHAMPION_JSON" ]; then
                         echo "✅ champion.json restored."
                         cp "$CHAMPION_JSON" artifacts/jenkins/champion.json
@@ -113,14 +113,18 @@ pipeline {
             steps {
                 script {
                     sh '. venv/bin/activate && python3 jenkins/detect_drift.py'
+
+                    // FIX: utiliser == 'true' (comparison stricte sur string)
                     env.SHOULD_RETRAIN = sh(
-                        script: "python3 -c \"import json; print(str(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['should_retrain']).lower())\"",
+                        script: "python3 -c \"import json; d=json.load(open('artifacts/jenkins/reports/drift_decision.json')); print('true' if d['should_retrain'] else 'false')\"",
                         returnStdout: true
                     ).trim()
+
                     env.DRIFT_REASON = sh(
                         script: "python3 -c \"import json; print(json.load(open('artifacts/jenkins/reports/drift_decision.json'))['reason'])\"",
                         returnStdout: true
                     ).trim()
+
                     echo "RETRAIN=${env.SHOULD_RETRAIN} | ${env.DRIFT_REASON}"
                 }
             }
@@ -139,8 +143,9 @@ pipeline {
         }
 
         stage('🚀 Continuous Training') {
+            // FIX: comparaison == 'true' (string stricte, pas ==~ ou contains)
             when {
-                expression { env.SHOULD_RETRAIN == 'true' }
+                expression { return env.SHOULD_RETRAIN == 'true' }
             }
             steps {
                 sh '''
@@ -151,17 +156,18 @@ pipeline {
         }
 
         stage('⏭️ Skip Training') {
+            // FIX: comparaison == 'false' (string stricte)
             when {
-                expression { env.SHOULD_RETRAIN == 'false' }
+                expression { return env.SHOULD_RETRAIN == 'false' }
             }
             steps {
-                echo "✅ Pas de drift. Champion conservé en production."
+                echo "✅ Pas de drift détecté. Champion conservé en production."
             }
         }
 
         stage('⚔️ Champion/Challenger') {
             when {
-                expression { env.SHOULD_RETRAIN == 'true' }
+                expression { return env.SHOULD_RETRAIN == 'true' }
             }
             steps {
                 sh '''
@@ -172,12 +178,10 @@ pipeline {
                     PERSISTENT_DIR=/var/jenkins_home/mlops_reference
                     mkdir -p "$PERSISTENT_DIR"
 
-                    # Find and persist the promoted model
                     CHAMPION_MODEL=$(find artifacts/mlflow -name "production.pkl" | head -1)
                     if [ -n "$CHAMPION_MODEL" ]; then
                         cp "$CHAMPION_MODEL" "$PERSISTENT_DIR/production.pkl"
                         echo "✅ Champion model persisted to $PERSISTENT_DIR"
-                        # Copy to all variant dirs
                         for variant in Best_Fraud_LightGBM Best_Fraud_lightgbm Best_Fraud_XGBoost Best_Fraud_xgboost Best_Fraud_RandomForest Best_Fraud_CatBoost; do
                             mkdir -p "artifacts/mlflow/$variant"
                             cp "$CHAMPION_MODEL" "artifacts/mlflow/$variant/production.pkl"
