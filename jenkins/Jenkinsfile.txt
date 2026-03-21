@@ -114,27 +114,51 @@ pipeline {
             }
         }
 
-        stage('Build and Deploy') {
-    when {
-        expression { env['DRIFT_DETECTED'] == 'true' }
-    }
-    steps {
-        script {
-            echo 'Building and Deploying with Docker Compose...'
-            sh '''
-                ls -la artifacts/mlflow/Best_Fraud_LightGBM/1.0.0/
-                docker stop fraud_detection_api || true
-                docker rm fraud_detection_api || true
-                docker stop fraud_detection_frontend || true
-                docker rm fraud_detection_frontend || true
-                docker image rm mlops-fraud-detection-api || true
-                docker image rm mlops-fraud-detection-frontend || true
-                docker compose down --remove-orphans || true
-                docker compose up -d --build
-            '''
+        // ✅ MODIFIÉ : Build et Deploy sur Kubernetes au lieu de Docker Compose
+        stage('Build and Deploy to Kubernetes') {
+            when {
+                expression { env['DRIFT_DETECTED'] == 'true' }
+            }
+            steps {
+                script {
+                    echo 'Building Docker image and deploying to Kubernetes...'
+                    sh '''
+                        # Vérifier que kubectl est disponible
+                        export KUBECONFIG=/var/jenkins_home/.kube/config
+                        kubectl get nodes
+
+                        # Configurer Docker pour pointer vers Minikube
+                        eval $(docker run --rm --network host \
+                            -v /var/run/docker.sock:/var/run/docker.sock \
+                            alpine/minikube docker-env --shell bash) || true
+
+                        # Build de la nouvelle image backend
+                        echo "Building fraud-backend image..."
+                        docker build -t fraud-backend:latest -f backend/Dockerfile .
+
+                        # Déployer sur Kubernetes
+                        echo "Deploying to Kubernetes..."
+                        kubectl set image deployment/fraud-backend \
+                            fraud-backend=fraud-backend:latest \
+                            -n fraud-detection \
+                            --kubeconfig=/var/jenkins_home/.kube/config
+
+                        # Forcer le redémarrage pour prendre la nouvelle image
+                        kubectl rollout restart deployment/fraud-backend \
+                            -n fraud-detection \
+                            --kubeconfig=/var/jenkins_home/.kube/config
+
+                        # Attendre que le déploiement soit prêt
+                        kubectl rollout status deployment/fraud-backend \
+                            -n fraud-detection \
+                            --timeout=120s \
+                            --kubeconfig=/var/jenkins_home/.kube/config
+
+                        echo "✅ Déploiement Kubernetes terminé !"
+                    '''
+                }
+            }
         }
-    }
-}
     }
 
     post {
@@ -151,7 +175,7 @@ pipeline {
         success {
             script {
                 if (env['DRIFT_DETECTED'] == 'true') {
-                    echo 'Pipeline completed : Drift détecté → Modèle réentraîné et déployé !'
+                    echo 'Pipeline completed : Drift détecté → Modèle réentraîné et déployé sur Kubernetes !'
                 } else {
                     echo 'Pipeline completed : Pas de drift → Ancien modèle gardé en production.'
                 }
