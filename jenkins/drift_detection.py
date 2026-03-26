@@ -49,7 +49,7 @@ def main():
 
         # AJOUT : notifier l'API même en cas d'absence de données
         try:
-            api_url = os.getenv("API_URL", "http://localhost:8000")
+            api_url = os.getenv("API_URL", "http://fraud-backend-service.fraud-detection.svc.cluster.local:8000")
             requests.post(f"{api_url}/update-drift-metrics", json={
                 "drift_detected": False,
                 "drift_score": 0.0,
@@ -109,7 +109,7 @@ def main():
 
     # ── AJOUT : notifier l'API pour mettre à jour les métriques Prometheus ──
     try:
-        api_url = os.getenv("API_URL", "http://localhost:8000")
+        api_url = os.getenv("API_URL", "http://fraud-backend-service.fraud-detection.svc.cluster.local:8000")
         payload = {
             "drift_detected": drift_detected == "true",
             "drift_score": round(float(drift_share), 4),

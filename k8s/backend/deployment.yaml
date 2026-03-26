@@ -51,5 +51,5 @@ spec:
       volumes:
         - name: jenkins-artifacts
           hostPath:
-            path: /c/Users/User/MLOps-PFA/artifacts/jenkins
+            path: /run/desktop/mnt/host/c/Users/User/MLOps-PFA/artifacts/jenkins
             type: DirectoryOrCreate

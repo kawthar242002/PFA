@@ -29,6 +29,7 @@ pipeline {
                         . venv/bin/activate
                         pip install --upgrade pip
                         pip install -r requirements.txt
+                        pip install dagshub evidently dvc prometheus-client
                         pip install dagshub evidently dvc
                         dvc remote modify origin --local user MLOps_PFA
                         dvc remote modify origin --local password ${DAGSHUB_TOKEN}
