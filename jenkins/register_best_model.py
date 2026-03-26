@@ -1,6 +1,7 @@
 import os
 import mlflow
 import shutil
+import json
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -12,11 +13,9 @@ DAGSHUB_REPO = os.getenv('DAGSHUB_REPO_NAME', 'PFA')
 MLFLOW_TRACKING_URI = os.getenv('MLFLOW_TRACKING_URI', f"https://dagshub.com/{DAGSHUB_USERNAME}/{DAGSHUB_REPO}.mlflow")
 EXPERIMENT_NAME = "continuous_training_pipeline"
 
-# Chemin pour test_fraud_scenario.py
 DEST_DIR = BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM"
 DEST_PATH = DEST_DIR / "production.pkl"
 
-# Chemin pour le conteneur Docker
 MODEL_REGISTRY_DIR = BASE_DIR / "artifacts" / "mlflow" / "Best_Fraud_LightGBM" / "1.0.0"
 MODEL_REGISTRY_PATH = MODEL_REGISTRY_DIR / "model.pkl"
 
@@ -64,15 +63,27 @@ def main():
     local_path = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="model/model.pkl")
     print(f"   - Artifact downloaded to: {local_path}")
 
-    # 1. Sauvegarder production.pkl pour test_fraud_scenario.py
+    # 1. Sauvegarder production.pkl
     os.makedirs(DEST_DIR, exist_ok=True)
     shutil.copy2(local_path, DEST_PATH)
     print(f"✅ Model saved to {DEST_PATH}")
 
-    # 2. Sauvegarder model.pkl pour l'API Docker dans 1.0.0/
+    # 2. Sauvegarder model.pkl pour l'API Docker
     os.makedirs(MODEL_REGISTRY_DIR, exist_ok=True)
     shutil.copy2(local_path, MODEL_REGISTRY_PATH)
     print(f"✅ Model saved to {MODEL_REGISTRY_PATH}")
+
+    # ✅ NOUVEAU : Sauvegarder metadata.json avec le vrai nom du modèle
+    metadata = {
+        "model_name": f"Best_Fraud_{model_name}",
+        "version": "1.0.0",
+        "run_id": run_id,
+        "roc_auc": float(roc_auc),
+        "algorithm": model_name,
+    }
+    with open(MODEL_REGISTRY_DIR / "metadata.json", "w") as f:
+        json.dump(metadata, f, indent=2)
+    print(f"✅ Metadata saved → Best_Fraud_{model_name}")
 
 if __name__ == "__main__":
     main()

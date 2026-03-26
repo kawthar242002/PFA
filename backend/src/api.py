@@ -13,23 +13,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Dict, Any, Optional, Union
 from dotenv import load_dotenv
 load_dotenv()
-# ============================================================================
-# MODIFICATION POUR DOCKER : Ligne 14-15 supprimée
-# ============================================================================
-# AVANT (commenté pour Docker) :
-# sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-#
-# RAISON : PYTHONPATH est défini dans le Dockerfile, donc pas besoin de sys.path.append
-# Le Dockerfile définit : ENV PYTHONPATH="/app/backend/src:/app"
-# ============================================================================
 
 from preprocessing import PreprocessingFraud
 
 # ============================================================================
-# MODIFICATION POUR DOCKER : Variables d'environnement
+# AJOUT MONITORING : Imports Prometheus
 # ============================================================================
-# Les variables sont maintenant définies dans docker-compose.yml
-# Plus besoin de charger .env
+from prometheus_client import Counter, Histogram, Gauge, make_asgi_app
+from fastapi.responses import HTMLResponse
+from pathlib import Path
+import time
 # ============================================================================
 
 # Configuration
@@ -37,7 +30,7 @@ MLFLOW_TRACKING_URI = os.getenv('MLFLOW_TRACKING_URI')
 MLFLOW_TRACKING_USERNAME = os.getenv('MLFLOW_TRACKING_USERNAME')
 MLFLOW_TRACKING_PASSWORD = os.getenv('MLFLOW_TRACKING_PASSWORD')
 MODEL_REGISTRY_NAME = os.getenv('MODEL_REGISTRY_NAME', 'fraud_detection_best_model')
-MODEL_STAGE = 'Production'  # Or 'Staging', or None for latest version
+MODEL_STAGE = 'Production'
 
 # Set MLflow tracking URI
 if MLFLOW_TRACKING_URI:
@@ -50,15 +43,91 @@ if MLFLOW_TRACKING_URI:
 app = FastAPI(
     title="Fraud Detection API",
     description="API for detecting fraudulent transactions using MLflow model registry",
-    version="1.0.0"
+    version="1.0.0",
+    root_path="/api"
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000",  "http://127.0.0.1:3000", "http://frontend:3000"],  # URL de ton frontend Next.js
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://fraud.local",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ============================================================================
+# AJOUT MONITORING : Déclaration des métriques Prometheus
+# ============================================================================
+
+# A. Model Performance Metrics
+PREDICTIONS_TOTAL = Counter(
+    'fraud_predictions_total',
+    'Total des prédictions par résultat',
+    ['result']
+)
+FRAUD_RATE = Gauge(
+    'fraud_rate_current',
+    'Taux de fraude actuel (0-1)'
+)
+PREDICTION_LATENCY = Histogram(
+    'fraud_prediction_latency_seconds',
+    'Latence des prédictions en secondes',
+    buckets=[0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0]
+)
+PREDICTION_ERRORS = Counter(
+    'fraud_prediction_errors_total',
+    'Total des erreurs de prédiction'
+)
+BATCH_TOTAL = Counter(
+    'fraud_batch_total',
+    'Total des prédictions batch CSV'
+)
+
+# B. Model Serving Metadata
+MODEL_VERSION = Gauge(
+    'fraud_model_version_info',
+    'Version du modèle en production',
+    ['version', 'name', 'source']
+)
+MODEL_LOADED_STATUS = Gauge(
+    'fraud_model_loaded',
+    'Modèle chargé : 1=oui, 0=non'
+)
+
+# C. API Service Metrics
+HTTP_REQUESTS_TOTAL = Counter(
+    'fraud_http_requests_total',
+    'Total des requêtes HTTP',
+    ['method', 'endpoint', 'status']
+)
+HTTP_REQUEST_LATENCY = Histogram(
+    'fraud_http_request_latency_seconds',
+    'Latence des requêtes HTTP',
+    ['endpoint'],
+    buckets=[0.05, 0.1, 0.25, 0.5, 1.0, 2.0]
+)
+
+# E. CI/CD and Drift Monitoring
+DRIFT_SCORE = Gauge(
+    'fraud_drift_score',
+    'Score de drift Evidently (0-1)'
+)
+DRIFT_DETECTED_METRIC = Gauge(
+    'fraud_drift_detected',
+    'Drift détecté : 1=oui, 0=non'
+)
+DRIFT_FEATURES_COUNT = Gauge(
+    'fraud_drift_features_count',
+    'Nombre de features driftées'
+)
+
+# Exposer /metrics pour Prometheus
+metrics_app = make_asgi_app()
+app.mount("/metrics", metrics_app)
+# ============================================================================
 
 # Global variables
 model = None
@@ -71,7 +140,6 @@ class InferencePreprocessor(PreprocessingFraud):
     """
     def __init__(self):
         super().__init__()
-        # Load processors immediately
         self.load_processors()
         
     def preprocess_inference(self, df_input: pd.DataFrame) -> pd.DataFrame:
@@ -81,17 +149,13 @@ class InferencePreprocessor(PreprocessingFraud):
         # 1. Copy input
         self.df_clean = df_input.copy()
         
-        # 2. Basic Cleaning (Date conversion if present)
+        # 2. Basic Cleaning
         if 'trans_date_trans_time' in self.df_clean.columns:
             self.df_clean['trans_date_trans_time'] = pd.to_datetime(self.df_clean['trans_date_trans_time'])
         if 'dob' in self.df_clean.columns:
             self.df_clean['dob'] = pd.to_datetime(self.df_clean['dob'])
             
         # 3. Feature Engineering
-        # We need to handle cases where some columns might be missing if the input is minimal
-        # But assuming the input follows the training schema or at least contains necessary raw features
-        
-        # Temporal features
         if 'trans_date_trans_time' in self.df_clean.columns:
             self.df_clean['trans_hour'] = self.df_clean['trans_date_trans_time'].dt.hour
             self.df_clean['trans_day'] = self.df_clean['trans_date_trans_time'].dt.day
@@ -99,13 +163,11 @@ class InferencePreprocessor(PreprocessingFraud):
             self.df_clean['trans_year'] = self.df_clean['trans_date_trans_time'].dt.year
             self.df_clean['trans_dayofweek'] = self.df_clean['trans_date_trans_time'].dt.dayofweek
             self.df_clean['is_weekend'] = (self.df_clean['trans_dayofweek'] >= 5).astype(int)
-            
-            # Period
             self.df_clean['day_period'] = self.df_clean['trans_hour'].apply(self._get_period)
             
         # Age
         if 'trans_date_trans_time' in self.df_clean.columns and 'dob' in self.df_clean.columns:
-             self.df_clean['age'] = (self.df_clean['trans_date_trans_time'] - self.df_clean['dob']).dt.days / 365.25
+            self.df_clean['age'] = (self.df_clean['trans_date_trans_time'] - self.df_clean['dob']).dt.days / 365.25
              
         # Distance
         if all(col in self.df_clean.columns for col in ['lat', 'long', 'merch_lat', 'merch_long']):
@@ -127,49 +189,30 @@ class InferencePreprocessor(PreprocessingFraud):
             if col in self.df_clean.columns:
                 if col in self.label_encoders:
                     le = self.label_encoders[col]
-                    # Handle unseen labels safely
-                    self.df_clean[col] = self.df_clean[col].astype(str).map(lambda s: s if s in le.classes_ else 'unknown')
-                    # If 'unknown' is not in classes, we might have an issue. 
-                    # For simplicity, we'll try to transform and catch errors or use a fallback.
-                    # A robust way is to use the closest known class or a default.
-                    # Here we assume the input is valid or we accept errors for now.
-                    
-                    # Better approach for inference:
-                    # If value not in encoder, assign to most frequent or specific 'unknown' value if encoder supports it.
-                    # Standard LabelEncoder doesn't support handle_unknown.
-                    # We will force conversion to known classes or 0.
-                    
                     known_classes = set(le.classes_)
                     self.df_clean[col] = self.df_clean[col].astype(str).apply(lambda x: x if x in known_classes else le.classes_[0])
                     self.df_clean[col] = le.transform(self.df_clean[col])
         
         # 5. Selection and Scaling
-        # Get numerical features expected by the model
         numeric_cols = self.feature_names.get('numerical_features', [])
-        
-        # Ensure all expected columns exist
         for col in numeric_cols:
             if col not in self.df_clean.columns:
-                self.df_clean[col] = 0 # Default value for missing numeric features
+                self.df_clean[col] = 0
                 
-        # Scale
         if self.scaler:
             self.df_clean[numeric_cols] = self.scaler.transform(self.df_clean[numeric_cols])
             
-        # Return only the features expected by the model
         all_features = self.feature_names.get('all_features', [])
         
-        # If all_features is empty (maybe not loaded correctly), try to infer or use numeric + categorical
         if not all_features:
-            # Fallback
-            return self.df_clean[numeric_cols] # This might be incomplete
+            return self.df_clean[numeric_cols]
             
-        # Ensure all features exist
         for col in all_features:
             if col not in self.df_clean.columns:
                 self.df_clean[col] = 0
                 
         return self.df_clean[all_features]
+
 
 @app.on_event("startup")
 async def startup_event():
@@ -188,17 +231,11 @@ async def startup_event():
         import json
         import pickle
         
-        # ============================================================================
-        # MODIFICATION POUR DOCKER : Utilisation de la variable d'environnement
-        # ============================================================================
-        MODEL_REGISTRY_DIR = Path(os.getenv('MODEL_REGISTRY_DIR',  r'C:\Users\lenovo\Desktop\PFA_MLOps\artifacts\mlflow\Best_Fraud_LightGBM\1.0.0'))
-        # ============================================================================
+        MODEL_REGISTRY_DIR = Path(os.getenv('MODEL_REGISTRY_DIR', r'C:\Users\lenovo\Desktop\PFA_MLOps\artifacts\mlflow\Best_Fraud_LightGBM\1.0.0'))
         
         print(f"📁 Model registry path: {MODEL_REGISTRY_DIR}")
         
-        # Function to load from registry (as requested)
         def load_from_registry(stage="production"):
-            """Charge un modèle depuis le registry local"""
             model_path = MODEL_REGISTRY_DIR / "model.pkl"
             
             if not model_path.exists():
@@ -207,17 +244,16 @@ async def startup_event():
             with open(model_path, 'rb') as f:
                 model = pickle.load(f)
             
-            # Charger les métadonnées
-            # ============================================================================
-            # MODIFICATION POUR DOCKER : Chercher metadata.json dans le même dossier
-            # ============================================================================
+            # ✅ Lire metadata.json s'il existe, sinon valeurs par défaut
             metadata_path = MODEL_REGISTRY_DIR / "metadata.json"
             if metadata_path.exists():
                 with open(metadata_path, 'r') as f:
                     metadata = json.load(f)
             else:
-                metadata = {}
-            # ============================================================================
+                metadata = {
+                    "model_name": "Best_Fraud_LightGBM",
+                    "version": "1.0.0"
+                }
             
             return model, metadata
 
@@ -226,29 +262,42 @@ async def startup_event():
         model, metadata = load_from_registry(stage="production")
         
         print(f"✅ Model loaded successfully from local registry")
-        print(f"   Name: {metadata.get('model_name', 'Best Fraud LightGBM')}")
+        print(f"   Name: {metadata.get('model_name', 'Best_Fraud_LightGBM')}")
         print(f"   Version: {metadata.get('version', 'N/A')}")
         
         model_metadata = {
-            "name": metadata.get('model_name', 'Best Fraud LightGBM'),
+            "name": metadata.get('model_name', 'Best_Fraud_LightGBM'),
             "uri": str(MODEL_REGISTRY_DIR / "production.pkl"),
             "loaded_at": datetime.now().isoformat(),
             "source": "local_registry",
             "metadata": metadata
         }
+
+        MODEL_LOADED_STATUS.set(1)
+        # ✅ Nom dynamique depuis metadata.json
+        MODEL_VERSION.labels(
+            version=metadata.get('version', '1.0.0'),
+            name=metadata.get('model_name', 'Best_Fraud_LightGBM'),
+            source="local_registry"
+        ).set(1)
+        print("✅ Prometheus metrics initialized.")
         
     except Exception as e:
         print(f"❌ Error loading model from local registry: {e}")
         print("⚠️ Running without model (predictions will fail).")
+        MODEL_LOADED_STATUS.set(0)
+
 
 @app.get("/")
 def read_root():
     return {"message": "Welcome to the Fraud Detection API. Use /docs for API documentation."}
 
+
 @app.get("/health")
 def health_check():
     status = "ok" if model is not None and preprocessor is not None else "degraded"
     return {"status": status, "model_loaded": model is not None, "preprocessor_loaded": preprocessor is not None}
+
 
 @app.get("/features")
 def get_features():
@@ -260,11 +309,12 @@ def get_features():
         }
     return {"error": "Preprocessor not initialized or features not loaded"}
 
+
 @app.get("/model-info")
 def get_model_info():
     return model_metadata
 
-# Pydantic model for input validation and default values
+
 class TransactionInput(BaseModel):
     trans_date_trans_time: str = "2025-01-01 12:00:00"
     amt: float = 100.0
@@ -278,30 +328,42 @@ class TransactionInput(BaseModel):
     job: str = "Developer"
     dob: str = "1990-01-01"
 
+
 from typing import Union
 
 @app.post("/predict")
 async def predict(request: Union[TransactionInput, List[TransactionInput]]):
     """
     Predict fraud for a single transaction or a batch of transactions.
-    Accepts a single TransactionInput object or a list of them.
     """
     if not model or not preprocessor:
         raise HTTPException(status_code=503, detail="Model or preprocessor not available")
+
+    start_time = time.time()
     
     try:
-        # Handle different input types
         if isinstance(request, list):
             df_input = pd.DataFrame([item.dict() for item in request])
         else:
-            # Single record
             df_input = pd.DataFrame([request.dict()])
             
-        # Preprocess
         X = preprocessor.preprocess_inference(df_input)
-        
-        # Predict
         predictions = model.predict(X)
+
+        duration = time.time() - start_time
+        PREDICTION_LATENCY.observe(duration)
+
+        fraud_count = int(sum(predictions))
+        legit_count = len(predictions) - fraud_count
+
+        PREDICTIONS_TOTAL.labels(result='fraud').inc(fraud_count)
+        PREDICTIONS_TOTAL.labels(result='legitimate').inc(legit_count)
+
+        if len(predictions) > 0:
+            FRAUD_RATE.set(fraud_count / len(predictions))
+
+        HTTP_REQUESTS_TOTAL.labels(method='POST', endpoint='/predict', status='200').inc()
+        HTTP_REQUEST_LATENCY.labels(endpoint='/predict').observe(duration)
         
         return {
             "predictions": predictions.tolist() if isinstance(predictions, np.ndarray) else predictions,
@@ -309,7 +371,10 @@ async def predict(request: Union[TransactionInput, List[TransactionInput]]):
         }
         
     except Exception as e:
+        PREDICTION_ERRORS.inc()
+        HTTP_REQUESTS_TOTAL.labels(method='POST', endpoint='/predict', status='500').inc()
         raise HTTPException(status_code=500, detail=f"Prediction error: {str(e)}")
+
 
 from fastapi.responses import StreamingResponse
 
@@ -325,26 +390,22 @@ async def predict_csv(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="File must be a CSV")
         
     try:
-        # Read CSV
         contents = await file.read()
         df_input = pd.read_csv(io.BytesIO(contents))
         
-        # Preprocess
         X = preprocessor.preprocess_inference(df_input)
-        
-        # Predict
         predictions = model.predict(X)
         
-        # Add predictions to result
         df_result = df_input.copy()
         df_result['predict'] = predictions
         
-        # Save to buffer
         output = io.StringIO()
         df_result.to_csv(output, index=False)
         output.seek(0)
+
+        BATCH_TOTAL.inc()
+        HTTP_REQUESTS_TOTAL.labels(method='POST', endpoint='/predictCSV', status='200').inc()
         
-        # Return file directly
         return StreamingResponse(
             iter([output.getvalue()]),
             media_type="text/csv",
@@ -352,7 +413,115 @@ async def predict_csv(file: UploadFile = File(...)):
         )
         
     except Exception as e:
+        HTTP_REQUESTS_TOTAL.labels(method='POST', endpoint='/predictCSV', status='500').inc()
         raise HTTPException(status_code=500, detail=f"Processing error: {str(e)}")
 
+
+# ============================================================================
+# MONITORING ENDPOINTS
+# ============================================================================
+
+@app.get("/model-metadata")
+def get_model_metadata():
+    """B. Model Serving Metadata — version, run ID, stage, algorithm"""
+    if model is None:
+        MODEL_LOADED_STATUS.set(0)
+        raise HTTPException(status_code=503, detail="Model not loaded")
+
+    MODEL_LOADED_STATUS.set(1)
+
+    meta = model_metadata.get("metadata", {})
+    version = meta.get('version', '1.0.0')
+    name = model_metadata.get("name", "Best_Fraud_LightGBM")
+
+    MODEL_VERSION.labels(
+        version=version,
+        name=name,
+        source="local_registry"
+    ).set(1)
+
+    return {
+        "model_name": name,
+        "version": version,
+        "source": model_metadata.get("source", "local_registry"),
+        "loaded_at": model_metadata.get("loaded_at", ""),
+        "mlflow_run_id": meta.get("run_id", "N/A"),
+        "stage": "production",
+        "algorithm": meta.get("algorithm", "LightGBM"),
+        "features_count": len(preprocessor.feature_names.get('all_features', [])) if preprocessor else 0,
+    }
+
+
+@app.get("/drift-status")
+def get_drift_status():
+    """E. CI/CD and Drift Monitoring"""
+    result_path = Path("/app/artifacts/jenkins/drift_result.txt")
+
+    if not result_path.exists():
+        DRIFT_DETECTED_METRIC.set(0)
+        DRIFT_SCORE.set(0)
+        DRIFT_FEATURES_COUNT.set(0)
+        return {
+            "drift_detected": False,
+            "status": "no_data",
+            "message": "Aucune analyse disponible — lancez le pipeline Jenkins",
+            "last_check": None,
+            "report_available": False
+        }
+
+    with open(result_path, "r") as f:
+        drift = f.read().strip() == "true"
+
+    DRIFT_DETECTED_METRIC.set(1 if drift else 0)
+
+    import datetime as dt
+    last_check = dt.datetime.fromtimestamp(
+        result_path.stat().st_mtime
+    ).isoformat()
+
+    report_path = Path("/app/artifacts/jenkins/drift_report.html")
+
+    return {
+        "drift_detected": drift,
+        "status": "drift" if drift else "stable",
+        "last_check": last_check,
+        "report_available": report_path.exists()
+    }
+
+
+@app.get("/drift-report", response_class=HTMLResponse)
+def get_drift_report():
+    """E. Evidently HTML report"""
+    report_path = Path("/app/artifacts/jenkins/drift_report.html")
+
+    if not report_path.exists():
+        return HTMLResponse(content="""
+            <div style="font-family:sans-serif;padding:40px;text-align:center;color:#666;">
+                <h2>Aucun rapport disponible</h2>
+                <p>Lancez le pipeline Jenkins pour générer un rapport de drift Evidently.</p>
+            </div>
+        """, status_code=200)
+
+    with open(report_path, "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+
+class DriftMetricsUpdate(BaseModel):
+    drift_detected: bool
+    drift_score: float
+    drifted_features_count: int
+
+@app.post("/update-drift-metrics")
+def update_drift_metrics(payload: DriftMetricsUpdate):
+    """Reçoit les résultats de drift_detection.py et met à jour les gauges Prometheus."""
+    DRIFT_SCORE.set(payload.drift_score)
+    DRIFT_DETECTED_METRIC.set(1 if payload.drift_detected else 0)
+    DRIFT_FEATURES_COUNT.set(payload.drifted_features_count)
+    return {
+        "status": "ok",
+        "drift_detected": payload.drift_detected,
+        "drift_score": payload.drift_score,
+        "drifted_features_count": payload.drifted_features_count,
+    }
+
 # To run: uvicorn api:app --reload --host 0.0.0.0 --port 8000
-#j'ai utilisé :uvicorn api:app --reload --host 127.0.0.1 --port 8000

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: fraud-detection
+data:
+  NEXT_PUBLIC_API_URL: "http://api.fraud.local"

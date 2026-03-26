@@ -4,6 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from evidently import Report
 from evidently.presets import DataDriftPreset
+import requests  # AJOUT
 
 # --- Configuration ---
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -45,6 +46,18 @@ def main():
         print("⚠️  Pas de nouvelles données trouvées. Pas de drift détecté.")
         print("DRIFT_DETECTED=false")
         write_result("false")
+
+        # AJOUT : notifier l'API même en cas d'absence de données
+        try:
+            api_url = os.getenv("API_URL", "http://localhost:8000")
+            requests.post(f"{api_url}/update-drift-metrics", json={
+                "drift_detected": False,
+                "drift_score": 0.0,
+                "drifted_features_count": 0,
+            }, timeout=5)
+        except Exception:
+            pass
+
         return
 
     # 2. Garder seulement les features utiles
@@ -93,6 +106,21 @@ def main():
 
     write_result(drift_detected)
     print(f"\nDRIFT_DETECTED={drift_detected}")
+
+    # ── AJOUT : notifier l'API pour mettre à jour les métriques Prometheus ──
+    try:
+        api_url = os.getenv("API_URL", "http://localhost:8000")
+        payload = {
+            "drift_detected": drift_detected == "true",
+            "drift_score": round(float(drift_share), 4),
+            "drifted_features_count": drifted,
+        }
+        resp = requests.post(f"{api_url}/update-drift-metrics", json=payload, timeout=5)
+        print(f"📡 Métriques Prometheus mises à jour : {resp.status_code}")
+    except Exception as e:
+        print(f"⚠️  Impossible de notifier l'API ({e}) — les métriques seront mises à jour au prochain /drift-status")
+    # ── FIN AJOUT ──
+
     print("=" * 50)
 
 
