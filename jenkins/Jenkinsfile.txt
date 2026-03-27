@@ -116,47 +116,49 @@ pipeline {
         }
 
         stage('Build and Deploy to Kubernetes') {
-    when {
-        expression { env['DRIFT_DETECTED'] == 'true' }
-    }
-    steps {
-        script {
-            echo 'Building Docker image and deploying to Kubernetes...'
-            sh '''
-                export KUBECONFIG=/var/jenkins_home/.kube/config
-                kubectl get nodes
+            when {
+                expression { env['DRIFT_DETECTED'] == 'true' }
+            }
+            steps {
+                script {
+                    echo 'Building Docker image and deploying to Kubernetes...'
+                    sh '''
+                        export KUBECONFIG=/var/jenkins_home/.kube/config
+                        kubectl get nodes
 
-                # Build avec le bon tag Docker Hub
-                echo "Building fraud-backend image..."
-                docker build -t mlopspfa/fraud-backend:latest -f backend/Dockerfile .
+                        # Build avec le bon tag Docker Hub
+                        echo "Building fraud-backend image..."
+                        docker build -t mlopspfa/fraud-backend:latest -f backend/Dockerfile .
 
-                # Push vers Docker Hub
-                echo "Pushing to Docker Hub..."
-                docker push mlopspfa/fraud-backend:latest
+                        # Push vers Docker Hub
+                        echo "Pushing to Docker Hub..."
+                        docker push mlopspfa/fraud-backend:latest
 
-                # Déployer sur Kubernetes
-                echo "Deploying to Kubernetes..."
-                kubectl set image deployment/fraud-backend \
-                    fraud-backend=mlopspfa/fraud-backend:latest \
-                    -n fraud-detection \
-                    --kubeconfig=/var/jenkins_home/.kube/config
+                        # Déployer sur Kubernetes
+                        echo "Deploying to Kubernetes..."
+                        kubectl set image deployment/fraud-backend \
+                            fraud-backend=mlopspfa/fraud-backend:latest \
+                            -n fraud-detection \
+                            --kubeconfig=/var/jenkins_home/.kube/config
 
-                # Forcer le redémarrage pour prendre la nouvelle image
-                kubectl rollout restart deployment/fraud-backend \
-                    -n fraud-detection \
-                    --kubeconfig=/var/jenkins_home/.kube/config
+                        # Forcer le redémarrage pour prendre la nouvelle image
+                        kubectl rollout restart deployment/fraud-backend \
+                            -n fraud-detection \
+                            --kubeconfig=/var/jenkins_home/.kube/config
 
-                # Attendre que le déploiement soit prêt
-                kubectl rollout status deployment/fraud-backend \
-                    -n fraud-detection \
-                    --timeout=1800s \
-                    --kubeconfig=/var/jenkins_home/.kube/config
+                        # Attendre que le déploiement soit prêt
+                        kubectl rollout status deployment/fraud-backend \
+                            -n fraud-detection \
+                            --timeout=1800s \
+                            --kubeconfig=/var/jenkins_home/.kube/config
 
-                echo "✅ Déploiement Kubernetes terminé !"
-            '''
+                        echo "✅ Déploiement Kubernetes terminé !"
+                    '''
+                }
+            }
         }
     }
-}
+
     post {
         always {
             script {
