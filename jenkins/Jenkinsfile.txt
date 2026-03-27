@@ -142,15 +142,10 @@ pipeline {
                             -n fraud-detection \
                             --kubeconfig=/var/jenkins_home/.kube/config
 
-                        # Forcer le redémarrage pour prendre la nouvelle image
-                        kubectl rollout restart deployment/fraud-backend \
-                            -n fraud-detection \
-                            --kubeconfig=/var/jenkins_home/.kube/config
-
                         # Attendre que le déploiement soit prêt
                         kubectl rollout status deployment/fraud-backend \
                             -n fraud-detection \
-                            --timeout=1800s \
+                            --timeout=800s \
                             --kubeconfig=/var/jenkins_home/.kube/config
 
                         echo "✅ Déploiement Kubernetes terminé !"
