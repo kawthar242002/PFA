@@ -123,6 +123,7 @@ pipeline {
                 script {
                     echo 'Building Docker image and deploying to Kubernetes...'
                     sh '''
+                        export DOCKER_CONFIG=/var/jenkins_home/.docker
                         export KUBECONFIG=/var/jenkins_home/.kube/config
                         kubectl get nodes
 
