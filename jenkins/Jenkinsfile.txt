@@ -152,7 +152,7 @@ pipeline {
                         # Attendre que le déploiement soit prêt
                         kubectl rollout status deployment/fraud-backend \
                             -n fraud-detection \
-                            --timeout=120s \
+                            --timeout=1800s \
                             --kubeconfig=/var/jenkins_home/.kube/config
 
                         echo "✅ Déploiement Kubernetes terminé !"
