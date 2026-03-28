@@ -1,0 +1,97 @@
+pipeline {
+    agent any
+
+    environment {
+        KUBECONFIG     = '/var/jenkins_home/.kube/config'
+        IMAGE_BACKEND  = 'fraud-backend'
+        IMAGE_FRONTEND = 'fraud-frontend'
+        K8S_NAMESPACE  = 'fraud-detection'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                retry(3) { checkout scm }
+            }
+        }
+
+        stage('Build Images (Minikube Docker)') {
+            parallel {
+                stage('Build Backend') {
+                    steps {
+                        sh '''
+                            echo "🔨 Building Backend in Minikube Docker..."
+                            eval $(minikube docker-env)
+                            docker build -t ${IMAGE_BACKEND}:latest -f backend/Dockerfile .
+                        '''
+                    }
+                }
+                stage('Build Frontend') {
+                    steps {
+                        sh '''
+                            echo "🔨 Building Frontend in Minikube Docker..."
+                            eval $(minikube docker-env)
+                            docker build \
+                                --build-arg NEXT_PUBLIC_API_URL=http://api.fraud.local \
+                                -t ${IMAGE_FRONTEND}:latest \
+                                -f frontend/Dockerfile .
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    echo "🚀 Deploying to Kubernetes..."
+                    kubectl get nodes --kubeconfig=${KUBECONFIG}
+
+                    kubectl set image deployment/fraud-backend \
+                        fraud-backend=${IMAGE_BACKEND}:latest \
+                        -n ${K8S_NAMESPACE} \
+                        --kubeconfig=${KUBECONFIG}
+
+                    kubectl set image deployment/fraud-frontend \
+                        fraud-frontend=${IMAGE_FRONTEND}:latest \
+                        -n ${K8S_NAMESPACE} \
+                        --kubeconfig=${KUBECONFIG}
+                '''
+            }
+        }
+
+        stage('Rollout Status') {
+            steps {
+                sh '''
+                    echo "⏳ Waiting for rollout..."
+
+                    kubectl rollout status deployment/fraud-backend \
+                        -n ${K8S_NAMESPACE} \
+                        --timeout=300s \
+                        --kubeconfig=${KUBECONFIG}
+
+                    kubectl rollout status deployment/fraud-frontend \
+                        -n ${K8S_NAMESPACE} \
+                        --timeout=300s \
+                        --kubeconfig=${KUBECONFIG}
+
+                    echo "✅ Déploiement Kubernetes terminé !"
+                    kubectl get pods -n ${K8S_NAMESPACE} --kubeconfig=${KUBECONFIG}
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            echo 'Deploy Pipeline terminé.'
+        }
+        success {
+            echo '✅ Images buildées et déployées sur Kubernetes avec succès !'
+        }
+        failure {
+            echo '❌ Deploy Pipeline échoué.'
+        }
+    }
+}

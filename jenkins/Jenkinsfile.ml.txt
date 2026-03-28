@@ -1,0 +1,122 @@
+pipeline {
+    agent any
+
+    environment {
+        DAGSHUB_TOKEN        = credentials('dagshub-token')
+        MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
+        MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
+        MLFLOW_TRACKING_URI  = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                retry(3) { checkout scm }
+                sh 'rm -f artifacts/jenkins/drift_result.txt'
+            }
+        }
+
+        stage('Setup Environment') {
+            steps {
+                sh '''
+                    if [ ! -d "venv" ]; then
+                        python3 -m venv venv
+                    fi
+                    . venv/bin/activate
+                    pip install --upgrade pip --quiet
+                    pip install -r requirements.txt --quiet
+                    pip install dagshub evidently dvc prometheus-client --quiet
+
+                    dvc remote modify origin --local user MLOps_PFA
+                    dvc remote modify origin --local password ${DAGSHUB_TOKEN}
+                    dvc pull data/raws/fraud_600k.csv --jobs 1
+                    dvc pull data/raws/new_data.csv --jobs 1
+                    dvc pull artifacts/preprocessing/ --jobs 1
+                '''
+            }
+        }
+
+        stage('Data Drift Detection') {
+            steps {
+                script {
+                    sh '''
+                        . venv/bin/activate
+                        python3 jenkins/drift_detection.py
+                    '''
+
+                    def rawContent = sh(
+                        script: 'cat artifacts/jenkins/drift_result.txt | tr -d "\\n\\r "',
+                        returnStdout: true
+                    ).trim()
+
+                    echo "DRIFT_DETECTED = '${rawContent}'"
+                    env['DRIFT_DETECTED'] = rawContent
+                }
+            }
+        }
+
+        stage('Continuous Training') {
+            when { expression { env['DRIFT_DETECTED'] == 'true' } }
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    export MLFLOW_TRACKING_USERNAME=MLOps_PFA
+                    export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
+                    export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
+                    python3 jenkins/train_model.py
+                '''
+            }
+        }
+
+        stage('Register Best Model') {
+            when { expression { env['DRIFT_DETECTED'] == 'true' } }
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    export MLFLOW_TRACKING_USERNAME=MLOps_PFA
+                    export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
+                    export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
+                    python3 jenkins/register_best_model.py
+                '''
+            }
+        }
+
+        stage('Run Tests') {
+            when { expression { env['DRIFT_DETECTED'] == 'true' } }
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    python3 test/test_fraud_scenario.py
+                '''
+            }
+        }
+
+        stage('Trigger Deploy Pipeline') {
+            when { expression { env['DRIFT_DETECTED'] == 'true' } }
+            steps {
+                build job: 'fraud-deploy-pipeline', wait: true
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'artifacts/jenkins/drift_report.html',
+                             allowEmptyArchive: true
+            echo 'ML Pipeline terminé.'
+        }
+        success {
+            script {
+                if (env['DRIFT_DETECTED'] == 'true') {
+                    echo '✅ Drift détecté → Modèle réentraîné, enregistré et déploiement déclenché !'
+                } else {
+                    echo '✅ Pas de drift → Ancien modèle gardé en production.'
+                }
+            }
+        }
+        failure {
+            echo '❌ ML Pipeline échoué.'
+        }
+    }
+}
