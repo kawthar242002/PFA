@@ -16,13 +16,12 @@ pipeline {
             }
         }
 
-        stage('Build Images (Minikube Docker)') {
+        stage('Build Images') {
             parallel {
                 stage('Build Backend') {
                     steps {
                         sh '''
-                            echo "🔨 Building Backend in Minikube Docker..."
-                            eval $(minikube docker-env)
+                            echo "🔨 Building Backend..."
                             docker build -t ${IMAGE_BACKEND}:latest -f backend/Dockerfile .
                         '''
                     }
@@ -30,8 +29,7 @@ pipeline {
                 stage('Build Frontend') {
                     steps {
                         sh '''
-                            echo "🔨 Building Frontend in Minikube Docker..."
-                            eval $(minikube docker-env)
+                            echo "🔨 Building Frontend..."
                             docker build \
                                 --build-arg NEXT_PUBLIC_API_URL=http://api.fraud.local \
                                 -t ${IMAGE_FRONTEND}:latest \
@@ -39,6 +37,16 @@ pipeline {
                         '''
                     }
                 }
+            }
+        }
+
+        stage('Load Images to Minikube') {
+            steps {
+                sh '''
+                    echo "📦 Loading images into Minikube..."
+                    minikube image load ${IMAGE_BACKEND}:latest
+                    minikube image load ${IMAGE_FRONTEND}:latest
+                '''
             }
         }
 
