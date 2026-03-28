@@ -52,10 +52,12 @@ COPY --from=builder /opt/venv /opt/venv
 # Copier le code source de l'application
 COPY --chown=appuser:appuser backend/src/ /app/backend/src/
 
-# Copier les artifacts
-COPY --chown=appuser:appuser artifacts/ /app/artifacts/
-
-# Copier le modèle directement dans l'image
+# ✅ Seulement preprocessing — nécessaire pour les prédictions
+COPY --chown=appuser:appuser artifacts/preprocessing/scaler.pkl /app/artifacts/preprocessing/
+COPY --chown=appuser:appuser artifacts/preprocessing/label_encoders.pkl /app/artifacts/preprocessing/
+COPY --chown=appuser:appuser artifacts/preprocessing/feature_names.pkl /app/artifacts/preprocessing/
+COPY --chown=appuser:appuser artifacts/preprocessing/smote_config.pkl /app/artifacts/preprocessing/
+# ✅ Seulement le meilleur modèle — pas tous les modèles
 COPY --chown=appuser:appuser artifacts/mlflow/Best_Fraud_LightGBM/1.0.0/ /app/model_registry/
 
 # Configurer les variables d'environnement

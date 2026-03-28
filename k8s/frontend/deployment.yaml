@@ -18,7 +18,7 @@ spec:
       containers:
         - name: fraud-frontend
           image: mlopspfa/fraud-frontend:latest
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
           envFrom:

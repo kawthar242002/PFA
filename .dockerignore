@@ -15,8 +15,17 @@ backend/.venv
 backend/**/__pycache__
 backend/mlruns
 
-# Gros fichiers inutiles dans Docker
+# ============================
+# Gros artifacts inutiles
+# ============================
+artifacts/modeling/
+artifacts/eda/
+artifacts/deepchecks_test/
+artifacts/mlflow/models/
+artifacts/jenkins/
 artifacts/preprocessing/preprocessed_data.pkl
+
+# Data
 data/
 
 # Git & DVC
@@ -31,3 +40,19 @@ data/
 **/*.pyc
 **/.venv
 **/node_modules
+
+# Jupyter
+.ipynb_checkpoints
+**/*.ipynb
+
+# Jenkins
+Jenkinsfile
+Jenkinsfile.*
+
+# Tests
+test/
+tests/
+
+# Venv racine
+venv/
+.venv/
