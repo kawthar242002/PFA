@@ -20,14 +20,19 @@ pipeline {
         stage('Setup Environment') {
             steps {
                 sh '''
-                    if [ ! -d "venv" ]; then
-                        python3 -m venv venv
+                    if [ ! -d "/var/jenkins_home/venv-fraud" ]; then
+                        echo "🔧 Creating venv for the first time..."
+                        python3 -m venv /var/jenkins_home/venv-fraud
+                        . /var/jenkins_home/venv-fraud/bin/activate
+                        pip install --upgrade pip
+                        pip install -r requirements.txt
+                        pip install dagshub evidently dvc prometheus-client
+                        echo "✅ venv created and packages installed"
+                    else
+                        echo "✅ venv already exists, skipping install"
                     fi
-                    . venv/bin/activate
-                    pip install --upgrade pip --quiet
-                    pip install -r requirements.txt --quiet
-                    pip install dagshub evidently dvc prometheus-client --quiet
 
+                    . /var/jenkins_home/venv-fraud/bin/activate
                     dvc remote modify origin --local user MLOps_PFA
                     dvc remote modify origin --local password ${DAGSHUB_TOKEN}
                     dvc pull data/raws/fraud_600k.csv --jobs 1
@@ -41,7 +46,7 @@ pipeline {
             steps {
                 script {
                     sh '''
-                        . venv/bin/activate
+                        . /var/jenkins_home/venv-fraud/bin/activate
                         python3 jenkins/drift_detection.py
                     '''
 
@@ -60,7 +65,7 @@ pipeline {
             when { expression { env['DRIFT_DETECTED'] == 'true' } }
             steps {
                 sh '''
-                    . venv/bin/activate
+                    . /var/jenkins_home/venv-fraud/bin/activate
                     export MLFLOW_TRACKING_USERNAME=MLOps_PFA
                     export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
                     export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
@@ -73,7 +78,7 @@ pipeline {
             when { expression { env['DRIFT_DETECTED'] == 'true' } }
             steps {
                 sh '''
-                    . venv/bin/activate
+                    . /var/jenkins_home/venv-fraud/bin/activate
                     export MLFLOW_TRACKING_USERNAME=MLOps_PFA
                     export MLFLOW_TRACKING_PASSWORD=${DAGSHUB_TOKEN}
                     export MLFLOW_TRACKING_URI=https://dagshub.com/MLOps_PFA/PFA.mlflow
@@ -86,7 +91,7 @@ pipeline {
             when { expression { env['DRIFT_DETECTED'] == 'true' } }
             steps {
                 sh '''
-                    . venv/bin/activate
+                    . /var/jenkins_home/venv-fraud/bin/activate
                     python3 test/test_fraud_scenario.py
                 '''
             }
