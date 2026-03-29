@@ -101,6 +101,7 @@ pipeline {
         }
         success {
             script {
+                sh '. /opt/venv-fraud/bin/activate && python3 jenkins/push_metrics.py 1'
                 if (env['DRIFT_DETECTED'] == 'true') {
                     echo '✅ Drift détecté → Modèle réentraîné, enregistré et déploiement déclenché !'
                 } else {
@@ -109,6 +110,7 @@ pipeline {
             }
         }
         failure {
+            sh '. /opt/venv-fraud/bin/activate && python3 jenkins/push_metrics.py 0'
             echo '❌ ML Pipeline échoué.'
         }
     }
