@@ -15,4 +15,4 @@ fraud_jenkins_build_status {build_status}
 
 if __name__ == '__main__':
     status = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    push(status, "prometheus-pushgateway.monitoring.svc.cluster.local:9091")
+    push(status, "host.docker.internal:9091")
