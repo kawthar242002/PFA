@@ -2,10 +2,11 @@ pipeline {
     agent any
 
     environment {
-        DAGSHUB_TOKEN        = credentials('dagshub-token')
+        DAGSHUB_TOKEN            = credentials('dagshub-token')
         MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
         MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
-        MLFLOW_TRACKING_URI  = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
+        MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
+        API_URL                  = 'http://api.fraud.local'
     }
 
     stages {
