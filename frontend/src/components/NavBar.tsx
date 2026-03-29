@@ -7,9 +7,10 @@ export default function Navbar() {
   const pathname = usePathname();
 
   const links = [
-    { href: '/live', label: 'Live', dot: true, isLive: true, icon: '◉' },
-    { href: '/predict', label: 'Predict', icon: '⬡' },
-    { href: '/batch', label: 'Batch', icon: '⊞' },
+    { href: '/live', label: 'Live', isLive: true },
+    { href: '/predict', label: 'Predict' },
+    { href: '/batch', label: 'Batch' },
+    { href: '/monitoring', label: 'Monitoring' },
   ];
 
   return (
