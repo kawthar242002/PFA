@@ -107,6 +107,16 @@ def main():
     write_result(drift_detected)
     print(f"\nDRIFT_DETECTED={drift_detected}")
 
+    # ── Sauvegarder drift_summary.json ──
+    import json
+    summary = {
+        "drift_score": round(float(drift_share), 4),
+        "drifted_features": drifted
+    }
+    with open(BASE_DIR / "artifacts" / "jenkins" / "drift_summary.json", "w") as f:
+        json.dump(summary, f)
+    print(f"📄 drift_summary.json sauvegardé")
+
     # ── AJOUT : notifier l'API pour mettre à jour les métriques Prometheus ──
     try:
         api_url = os.getenv("API_URL", "http://fraud-backend-service.fraud-detection.svc.cluster.local:8000")

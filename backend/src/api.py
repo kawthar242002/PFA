@@ -286,6 +286,25 @@ async def startup_event():
         print(f"❌ Error loading model from local registry: {e}")
         print("⚠️ Running without model (predictions will fail).")
         MODEL_LOADED_STATUS.set(0)
+    
+    try:
+        result_path = Path("/app/artifacts/jenkins/drift_result.txt")
+        summary_path = Path("/app/artifacts/jenkins/drift_summary.json")
+        
+        if result_path.exists():
+            drift = result_path.read_text().strip() == "true"
+            DRIFT_DETECTED_METRIC.set(1 if drift else 0)
+            print(f"✅ Drift status restored: {'detected' if drift else 'stable'}")
+            
+        if summary_path.exists():
+            import json
+            summary = json.loads(summary_path.read_text())
+            DRIFT_SCORE.set(summary.get("drift_score", 0.0))
+            DRIFT_FEATURES_COUNT.set(summary.get("drifted_features", 0))
+            print(f"✅ Drift metrics restored")
+            
+    except Exception as e:
+        print(f"⚠️ Could not restore drift metrics: {e}")
 
 
 @app.get("/")
