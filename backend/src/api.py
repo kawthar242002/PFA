@@ -399,9 +399,6 @@ from fastapi.responses import StreamingResponse
 
 @app.post("/predictCSV")
 async def predict_csv(file: UploadFile = File(...)):
-    """
-    Upload a CSV file, get predictions, and download the result CSV.
-    """
     if not model or not preprocessor:
         raise HTTPException(status_code=503, detail="Model or preprocessor not available")
         
@@ -409,12 +406,27 @@ async def predict_csv(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="File must be a CSV")
         
     try:
+        start_time = time.time()
         contents = await file.read()
         df_input = pd.read_csv(io.BytesIO(contents))
         
         X = preprocessor.preprocess_inference(df_input)
         predictions = model.predict(X)
         
+        duration = time.time() - start_time
+
+        # ✅ Métriques manquantes
+        fraud_count = int(sum(predictions))
+        legit_count = len(predictions) - fraud_count
+
+        PREDICTIONS_TOTAL.labels(result='fraud').inc(fraud_count)
+        PREDICTIONS_TOTAL.labels(result='legitimate').inc(legit_count)
+        PREDICTION_LATENCY.observe(duration)
+        HTTP_REQUEST_LATENCY.labels(endpoint='/predictCSV').observe(duration)
+
+        if len(predictions) > 0:
+            FRAUD_RATE.set(fraud_count / len(predictions))
+
         df_result = df_input.copy()
         df_result['predict'] = predictions
         
@@ -434,7 +446,6 @@ async def predict_csv(file: UploadFile = File(...)):
     except Exception as e:
         HTTP_REQUESTS_TOTAL.labels(method='POST', endpoint='/predictCSV', status='500').inc()
         raise HTTPException(status_code=500, detail=f"Processing error: {str(e)}")
-
 
 # ============================================================================
 # MONITORING ENDPOINTS
