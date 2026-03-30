@@ -7,7 +7,7 @@ pipeline {
         MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
         MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
         API_URL                  = 'http://api.fraud.local'
-        ARTIFACTS_DEST           = '/run/desktop/mnt/host/c/Users/User/MLOps-PFA/artifacts/jenkins'
+        ARTIFACTS_DEST           = '/shared-artifacts'
     }
 
     stages {
