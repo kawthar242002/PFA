@@ -24,9 +24,6 @@ spec:
           envFrom:
             - configMapRef:
                 name: backend-config
-          volumeMounts:
-            - name: jenkins-artifacts
-              mountPath: /app/artifacts/jenkins
           livenessProbe:
             httpGet:
               path: /health
@@ -48,8 +45,4 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
-      volumes:
-        - name: jenkins-artifacts
-          hostPath:
-            path: /run/desktop/mnt/host/c/Users/User/MLOps-PFA/artifacts/jenkins
-            type: DirectoryOrCreate
+          # ✅ Plus de volumeMounts — Jenkins pousse via POST

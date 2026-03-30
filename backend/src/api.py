@@ -134,6 +134,21 @@ model = None
 preprocessor = None
 model_metadata = {}
 
+# ============================================================================
+# IN-MEMORY DRIFT STATE — plus besoin de fichiers partagés
+# Jenkins pousse les données via POST, on les stocke ici
+# ============================================================================
+drift_state = {
+    "drift_detected": False,
+    "drift_score": 0.0,
+    "drifted_features_count": 0,
+    "last_check": None,
+    "report_html": None,       # contenu HTML du rapport Evidently
+    "status": "no_data",
+}
+# ============================================================================
+
+
 class InferencePreprocessor(PreprocessingFraud):
     """
     Subclass of PreprocessingFraud adapted for inference.
@@ -244,7 +259,6 @@ async def startup_event():
             with open(model_path, 'rb') as f:
                 model = pickle.load(f)
             
-            # ✅ Lire metadata.json s'il existe, sinon valeurs par défaut
             metadata_path = MODEL_REGISTRY_DIR / "metadata.json"
             if metadata_path.exists():
                 with open(metadata_path, 'r') as f:
@@ -274,7 +288,6 @@ async def startup_event():
         }
 
         MODEL_LOADED_STATUS.set(1)
-        # ✅ Nom dynamique depuis metadata.json
         MODEL_VERSION.labels(
             version=metadata.get('version', '1.0.0'),
             name=metadata.get('model_name', 'Best_Fraud_LightGBM'),
@@ -286,25 +299,27 @@ async def startup_event():
         print(f"❌ Error loading model from local registry: {e}")
         print("⚠️ Running without model (predictions will fail).")
         MODEL_LOADED_STATUS.set(0)
-    
+
+    # ✅ Restaurer depuis les fichiers SI ils existent (fallback optionnel)
     try:
         result_path = Path("/app/artifacts/jenkins/drift_result.txt")
         summary_path = Path("/app/artifacts/jenkins/drift_summary.json")
         
-        if result_path.exists():
-            drift = result_path.read_text().strip() == "true"
-            DRIFT_DETECTED_METRIC.set(1 if drift else 0)
-            print(f"✅ Drift status restored: {'detected' if drift else 'stable'}")
-            
-        if summary_path.exists():
+        if result_path.exists() and summary_path.exists():
             import json
+            drift = result_path.read_text().strip() == "true"
             summary = json.loads(summary_path.read_text())
-            DRIFT_SCORE.set(summary.get("drift_score", 0.0))
-            DRIFT_FEATURES_COUNT.set(summary.get("drifted_features", 0))
-            print(f"✅ Drift metrics restored")
-            
+            drift_state["drift_detected"] = drift
+            drift_state["drift_score"] = summary.get("drift_score", 0.0)
+            drift_state["drifted_features_count"] = summary.get("drifted_features", 0)
+            drift_state["last_check"] = datetime.fromtimestamp(result_path.stat().st_mtime).isoformat()
+            drift_state["status"] = "drift" if drift else "stable"
+            DRIFT_DETECTED_METRIC.set(1 if drift else 0)
+            DRIFT_SCORE.set(drift_state["drift_score"])
+            DRIFT_FEATURES_COUNT.set(drift_state["drifted_features_count"])
+            print(f"✅ Drift state restored from files")
     except Exception as e:
-        print(f"⚠️ Could not restore drift metrics: {e}")
+        print(f"⚠️ No drift files found, starting fresh: {e}")
 
 
 @app.get("/")
@@ -352,9 +367,6 @@ from typing import Union
 
 @app.post("/predict")
 async def predict(request: Union[TransactionInput, List[TransactionInput]]):
-    """
-    Predict fraud for a single transaction or a batch of transactions.
-    """
     if not model or not preprocessor:
         raise HTTPException(status_code=503, detail="Model or preprocessor not available")
 
@@ -415,7 +427,6 @@ async def predict_csv(file: UploadFile = File(...)):
         
         duration = time.time() - start_time
 
-        # ✅ Métriques manquantes
         fraud_count = int(sum(predictions))
         legit_count = len(predictions) - fraud_count
 
@@ -453,7 +464,6 @@ async def predict_csv(file: UploadFile = File(...)):
 
 @app.get("/model-metadata")
 def get_model_metadata():
-    """B. Model Serving Metadata — version, run ID, stage, algorithm"""
     if model is None:
         MODEL_LOADED_STATUS.set(0)
         raise HTTPException(status_code=503, detail="Model not loaded")
@@ -484,47 +494,26 @@ def get_model_metadata():
 
 @app.get("/drift-status")
 def get_drift_status():
-    """E. CI/CD and Drift Monitoring"""
-    result_path = Path("/app/artifacts/jenkins/drift_result.txt")
-
-    if not result_path.exists():
-        DRIFT_DETECTED_METRIC.set(0)
-        DRIFT_SCORE.set(0)
-        DRIFT_FEATURES_COUNT.set(0)
-        return {
-            "drift_detected": False,
-            "status": "no_data",
-            "message": "Aucune analyse disponible — lancez le pipeline Jenkins",
-            "last_check": None,
-            "report_available": False
-        }
-
-    with open(result_path, "r") as f:
-        drift = f.read().strip() == "true"
-
-    DRIFT_DETECTED_METRIC.set(1 if drift else 0)
-
-    import datetime as dt
-    last_check = dt.datetime.fromtimestamp(
-        result_path.stat().st_mtime
-    ).isoformat()
-
-    report_path = Path("/app/artifacts/jenkins/drift_report.html")
-
+    """E. CI/CD and Drift Monitoring — lit depuis l'état en mémoire"""
     return {
-        "drift_detected": drift,
-        "status": "drift" if drift else "stable",
-        "last_check": last_check,
-        "report_available": report_path.exists()
+        "drift_detected": drift_state["drift_detected"],
+        "status": drift_state["status"],
+        "last_check": drift_state["last_check"],
+        "report_available": drift_state["report_html"] is not None,
+        "drift_score": drift_state["drift_score"],
+        "drifted_features_count": drift_state["drifted_features_count"],
+        "message": (
+            "Aucune analyse disponible — lancez le pipeline Jenkins"
+            if drift_state["status"] == "no_data"
+            else None
+        ),
     }
 
 
 @app.get("/drift-report", response_class=HTMLResponse)
 def get_drift_report():
-    """E. Evidently HTML report"""
-    report_path = Path("/app/artifacts/jenkins/drift_report.html")
-
-    if not report_path.exists():
+    """E. Evidently HTML report — servi depuis la mémoire"""
+    if drift_state["report_html"] is None:
         return HTMLResponse(content="""
             <div style="font-family:sans-serif;padding:40px;text-align:center;color:#666;">
                 <h2>Aucun rapport disponible</h2>
@@ -532,9 +521,12 @@ def get_drift_report():
             </div>
         """, status_code=200)
 
-    with open(report_path, "r", encoding="utf-8") as f:
-        return HTMLResponse(content=f.read())
+    return HTMLResponse(content=drift_state["report_html"])
 
+
+# ============================================================================
+# DRIFT METRICS — reçoit JSON depuis Jenkins
+# ============================================================================
 
 class DriftMetricsUpdate(BaseModel):
     drift_detected: bool
@@ -543,19 +535,46 @@ class DriftMetricsUpdate(BaseModel):
 
 @app.post("/update-drift-metrics")
 def update_drift_metrics(payload: DriftMetricsUpdate):
-    """Reçoit les résultats de drift_detection.py et met à jour les gauges Prometheus."""
+    """Reçoit les résultats de drift_detection.py et met à jour l'état en mémoire + Prometheus."""
+    drift_state["drift_detected"] = payload.drift_detected
+    drift_state["drift_score"] = payload.drift_score
+    drift_state["drifted_features_count"] = payload.drifted_features_count
+    drift_state["last_check"] = datetime.now().isoformat()
+    drift_state["status"] = "drift" if payload.drift_detected else "stable"
+
     DRIFT_SCORE.set(payload.drift_score)
     DRIFT_DETECTED_METRIC.set(1 if payload.drift_detected else 0)
     DRIFT_FEATURES_COUNT.set(payload.drifted_features_count)
+
     return {
         "status": "ok",
         "drift_detected": payload.drift_detected,
         "drift_score": payload.drift_score,
         "drifted_features_count": payload.drifted_features_count,
     }
+
+
 # ============================================================================
-# AJOUTER dans api.py — après les autres endpoints monitoring
-# Copie ce bloc AVANT la dernière ligne "# To run: uvicorn..."
+# UPLOAD DRIFT REPORT HTML — reçoit le fichier depuis Jenkins
+# ============================================================================
+
+@app.post("/upload-drift-report")
+async def upload_drift_report(file: UploadFile = File(...)):
+    """Reçoit le rapport HTML Evidently depuis Jenkins et le stocke en mémoire."""
+    if not file.filename.endswith('.html'):
+        raise HTTPException(status_code=400, detail="File must be an HTML file")
+
+    try:
+        contents = await file.read()
+        drift_state["report_html"] = contents.decode("utf-8")
+        print(f"✅ Drift report uploaded: {len(contents)} bytes")
+        return {"status": "ok", "message": "Rapport Evidently reçu et stocké"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Upload error: {str(e)}")
+
+
+# ============================================================================
+# METRICS SUMMARY
 # ============================================================================
 
 @app.get("/metrics-summary")
@@ -581,7 +600,6 @@ def get_metrics_summary():
         except Exception:
             pass
 
-        # ── D. Kubernetes metrics depuis Prometheus ──
         import requests as req
         PROM_URL = "http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090"
         
@@ -609,7 +627,6 @@ def get_metrics_summary():
         failed_pods   = prom_query('sum(kube_pod_status_phase{namespace="fraud-detection", phase="Failed"} == 1) or vector(0)')
         restart_pods  = prom_query('sum(kube_pod_container_status_restarts_total{namespace="fraud-detection"})')
 
-        # CPU et Memory par pod
         cpu_results = prom_query_all('sum(rate(container_cpu_usage_seconds_total{namespace="fraud-detection"}[5m])) by (pod)')
         mem_results = prom_query_all('sum(container_memory_working_set_bytes{namespace="fraud-detection"}) by (pod)')
 
@@ -629,7 +646,6 @@ def get_metrics_summary():
             "drift_detected":         DRIFT_DETECTED_METRIC._value.get(),
             "drift_features_count":   DRIFT_FEATURES_COUNT._value.get(),
             "http_requests_total":    http_total,
-            # D. Kubernetes
             "k8s_running_pods":  int(running_pods),
             "k8s_pending_pods":  int(pending_pods),
             "k8s_failed_pods":   int(failed_pods),

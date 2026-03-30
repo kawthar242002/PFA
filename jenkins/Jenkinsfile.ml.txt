@@ -87,6 +87,54 @@ pipeline {
             }
         }
 
+        stage('Publish Drift to Backend') {
+            steps {
+                sh '''
+                    . /opt/venv-fraud/bin/activate
+                    python3 - <<'PY'
+import os, json, requests
+
+# 1. Envoyer les metriques JSON
+summary_path = "artifacts/jenkins/drift_summary.json"
+with open(summary_path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+drift_detected = data.get("drift_detected", True)
+drift_score    = data.get("drift_score", 0.0)
+drifted_count  = data.get("drifted_features", data.get("drifted_features_count", 0))
+
+payload = {
+    "drift_detected":         drift_detected,
+    "drift_score":            drift_score,
+    "drifted_features_count": drifted_count,
+}
+
+url_metrics = os.environ["API_URL"] + "/update-drift-metrics"
+print(f"POST {url_metrics} -> {payload}")
+r = requests.post(url_metrics, json=payload, timeout=30)
+print(f"Status: {r.status_code} | Response: {r.text}")
+r.raise_for_status()
+
+# 2. Envoyer le rapport HTML Evidently
+report_path = "artifacts/jenkins/drift_report.html"
+url_report  = os.environ["API_URL"] + "/upload-drift-report"
+
+with open(report_path, "rb") as f:
+    print(f"POST {url_report} (HTML report)")
+    r2 = requests.post(
+        url_report,
+        files={"file": ("drift_report.html", f, "text/html")},
+        timeout=60,
+    )
+    print(f"Status: {r2.status_code} | Response: {r2.text}")
+    r2.raise_for_status()
+
+print("Drift metrics + rapport HTML envoyes au backend.")
+PY
+                '''
+            }
+        }
+
         stage('Trigger Deploy Pipeline') {
             when { expression { env['DRIFT_DETECTED'] == 'true' } }
             steps {
@@ -100,30 +148,29 @@ pipeline {
             archiveArtifacts artifacts: 'artifacts/jenkins/drift_report.html',
                              allowEmptyArchive: true
 
-            // ✅ Copier les artifacts vers le dossier partagé avec le backend K8s
             sh '''
                 mkdir -p ${ARTIFACTS_DEST}
-                cp -f artifacts/jenkins/drift_result.txt  ${ARTIFACTS_DEST}/ 2>/dev/null || true
-                cp -f artifacts/jenkins/drift_report.html ${ARTIFACTS_DEST}/ 2>/dev/null || true
+                cp -f artifacts/jenkins/drift_result.txt   ${ARTIFACTS_DEST}/ 2>/dev/null || true
+                cp -f artifacts/jenkins/drift_report.html  ${ARTIFACTS_DEST}/ 2>/dev/null || true
                 cp -f artifacts/jenkins/drift_summary.json ${ARTIFACTS_DEST}/ 2>/dev/null || true
-                echo "✅ Artifacts copiés vers ${ARTIFACTS_DEST}"
+                echo "Artifacts copies vers ${ARTIFACTS_DEST}"
             '''
 
-            echo 'ML Pipeline terminé.'
+            echo 'ML Pipeline termine.'
         }
         success {
             script {
                 sh '. /opt/venv-fraud/bin/activate && python3 jenkins/push_metrics.py 1'
                 if (env['DRIFT_DETECTED'] == 'true') {
-                    echo '✅ Drift détecté → Modèle réentraîné, enregistré et déploiement déclenché !'
+                    echo 'Drift detecte -> Modele reentraine, enregistre et deploiement declenche !'
                 } else {
-                    echo '✅ Pas de drift → Ancien modèle gardé en production.'
+                    echo 'Pas de drift -> Ancien modele garde en production.'
                 }
             }
         }
         failure {
             sh '. /opt/venv-fraud/bin/activate && python3 jenkins/push_metrics.py 0'
-            echo '❌ ML Pipeline échoué.'
+            echo 'ML Pipeline echoue.'
         }
     }
 }
