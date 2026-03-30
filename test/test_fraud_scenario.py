@@ -29,7 +29,6 @@ def _get_proba(model, X):
     """Return fraud probability if available, else None."""
     if hasattr(model, "predict_proba"):
         proba = model.predict_proba(X)
-        # binary classification => take proba of class 1
         return float(proba[0, 1])
     return None
 
@@ -42,7 +41,6 @@ def test_specific_fraud_case():
     preprocessor = InferencePreprocessor()
     print("✅ Preprocessor initialized.\n")
 
-    # ✅ seuil configurable via variable d'environnement
     threshold = float(os.getenv("FRAUD_THRESHOLD", "0.5"))
     print(f"🎚️ Threshold: {threshold}\n")
 
@@ -65,9 +63,7 @@ def test_specific_fraud_case():
 
     for i, fraud_data in enumerate(frauds, 1):
         df_input = pd.DataFrame([fraud_data])
-
         X = preprocessor.preprocess_inference(df_input)
-
         proba = _get_proba(model, X)
         if proba is None:
             pred_value = int(model.predict(X)[0])
@@ -82,13 +78,34 @@ def test_specific_fraud_case():
         print(f"Fraude {i}: {status} | pred={pred_value} | proba={proba_str}")
 
     detected = sum(1 for _, pred, _ in results if pred == 1)
-    print(f"\n📊 Résultat: {detected}/11 fraudes détectées ({detected/11*100:.1f}%)")
+    missed   = 11 - detected
+    fraud_rate = detected / 11
+
+    print(f"\n📊 Résultat: {detected}/11 fraudes détectées ({fraud_rate*100:.1f}%)")
 
     if probs:
         print(f"📈 Proba min/mean/max: {np.min(probs):.4f} / {np.mean(probs):.4f} / {np.max(probs):.4f}")
 
     assert len(results) == 11, "Le test doit traiter 11 transactions"
     print(f"✅ Test passed: Pipeline fonctionnel, {detected}/11 détections")
+
+    # ============================================================
+    # PUSH TEST METRICS → API
+    # ============================================================
+    import requests as req
+    api_url = os.getenv("API_URL", "http://api.fraud.local")
+    try:
+        payload = {
+            "predictions_fraud": detected,
+            "predictions_legit": missed,
+            "predictions_total": 11,
+            "fraud_rate": fraud_rate,
+        }
+        r = req.post(f"{api_url}/update-test-metrics", json=payload, timeout=10)
+        print(f"📡 Test metrics pushed → {r.status_code}")
+    except Exception as e:
+        print(f"⚠️ Push test metrics failed (non bloquant): {e}")
+    # ============================================================
 
 
 if __name__ == "__main__":

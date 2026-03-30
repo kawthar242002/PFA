@@ -571,6 +571,30 @@ async def upload_drift_report(file: UploadFile = File(...)):
         return {"status": "ok", "message": "Rapport Evidently reçu et stocké"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload error: {str(e)}")
+# ============================================================
+# TEST METRICS — reçoit les résultats de test_fraud_scenario.py
+# ============================================================
+
+class TestMetricsUpdate(BaseModel):
+    predictions_fraud: int
+    predictions_legit: int
+    predictions_total: int
+    fraud_rate: float
+
+@app.post("/update-test-metrics")
+def update_test_metrics(payload: TestMetricsUpdate):
+    """Reçoit les résultats du stage Run Tests de Jenkins."""
+    PREDICTIONS_TOTAL.labels(result='fraud')._value.set(payload.predictions_fraud)
+    PREDICTIONS_TOTAL.labels(result='legitimate')._value.set(payload.predictions_legit)
+    FRAUD_RATE.set(payload.fraud_rate)
+    print(f"✅ Test metrics: fraud={payload.predictions_fraud}, legit={payload.predictions_legit}, rate={payload.fraud_rate:.2%}")
+    return {
+        "status": "ok",
+        "predictions_fraud": payload.predictions_fraud,
+        "predictions_legit": payload.predictions_legit,
+        "predictions_total": payload.predictions_total,
+        "fraud_rate": payload.fraud_rate,
+    }
 
 
 # ============================================================================

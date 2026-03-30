@@ -82,6 +82,7 @@ pipeline {
             steps {
                 sh '''
                     . /opt/venv-fraud/bin/activate
+                    export API_URL=${API_URL}
                     python3 test/test_fraud_scenario.py
                 '''
             }
