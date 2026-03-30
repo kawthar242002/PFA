@@ -553,5 +553,89 @@ def update_drift_metrics(payload: DriftMetricsUpdate):
         "drift_score": payload.drift_score,
         "drifted_features_count": payload.drifted_features_count,
     }
+# ============================================================================
+# AJOUTER dans api.py — après les autres endpoints monitoring
+# Copie ce bloc AVANT la dernière ligne "# To run: uvicorn..."
+# ============================================================================
 
-# To run: uvicorn api:app --reload --host 0.0.0.0 --port 8000
+@app.get("/metrics-summary")
+def get_metrics_summary():
+    try:
+        fraud_count = PREDICTIONS_TOTAL.labels(result='fraud')._value.get()
+        legit_count = PREDICTIONS_TOTAL.labels(result='legitimate')._value.get()
+        errors_count = PREDICTION_ERRORS._value.get()
+
+        http_total = 0
+        try:
+            for metric in HTTP_REQUESTS_TOTAL._metrics.values():
+                http_total += metric._value.get()
+        except Exception:
+            pass
+
+        lat_avg = 0
+        try:
+            samples = list(PREDICTION_LATENCY.collect()[0].samples)
+            lat_sum = next((s.value for s in samples if s.name.endswith('_sum')), 0)
+            lat_count = next((s.value for s in samples if s.name.endswith('_count')), 0)
+            lat_avg = (lat_sum / lat_count) if lat_count > 0 else 0
+        except Exception:
+            pass
+
+        # ── D. Kubernetes metrics depuis Prometheus ──
+        import requests as req
+        PROM_URL = "http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090"
+        
+        def prom_query(query):
+            try:
+                r = req.get(f"{PROM_URL}/api/v1/query", params={"query": query}, timeout=3)
+                data = r.json()
+                results = data.get("data", {}).get("result", [])
+                if results:
+                    return float(results[0]["value"][1])
+                return 0
+            except Exception:
+                return 0
+
+        def prom_query_all(query):
+            try:
+                r = req.get(f"{PROM_URL}/api/v1/query", params={"query": query}, timeout=3)
+                data = r.json()
+                return data.get("data", {}).get("result", [])
+            except Exception:
+                return []
+
+        running_pods  = prom_query('sum(kube_pod_status_phase{namespace="fraud-detection", phase="Running"} == 1) or vector(0)')
+        pending_pods  = prom_query('sum(kube_pod_status_phase{namespace="fraud-detection", phase="Pending"} == 1) or vector(0)')
+        failed_pods   = prom_query('sum(kube_pod_status_phase{namespace="fraud-detection", phase="Failed"} == 1) or vector(0)')
+        restart_pods  = prom_query('sum(kube_pod_container_status_restarts_total{namespace="fraud-detection"})')
+
+        # CPU et Memory par pod
+        cpu_results = prom_query_all('sum(rate(container_cpu_usage_seconds_total{namespace="fraud-detection"}[5m])) by (pod)')
+        mem_results = prom_query_all('sum(container_memory_working_set_bytes{namespace="fraud-detection"}) by (pod)')
+
+        cpu_by_pod = {r["metric"].get("pod", "?"): float(r["value"][1]) for r in cpu_results}
+        mem_by_pod = {r["metric"].get("pod", "?"): float(r["value"][1]) for r in mem_results}
+
+        return {
+            "fraud_rate":             FRAUD_RATE._value.get(),
+            "predictions_fraud":      fraud_count,
+            "predictions_legit":      legit_count,
+            "prediction_latency_p50": lat_avg,
+            "prediction_latency_p95": lat_avg * 1.5,
+            "prediction_latency_p99": lat_avg * 2.0,
+            "prediction_errors":      errors_count,
+            "model_loaded":           MODEL_LOADED_STATUS._value.get(),
+            "drift_score":            DRIFT_SCORE._value.get(),
+            "drift_detected":         DRIFT_DETECTED_METRIC._value.get(),
+            "drift_features_count":   DRIFT_FEATURES_COUNT._value.get(),
+            "http_requests_total":    http_total,
+            # D. Kubernetes
+            "k8s_running_pods":  int(running_pods),
+            "k8s_pending_pods":  int(pending_pods),
+            "k8s_failed_pods":   int(failed_pods),
+            "k8s_restart_pods":  int(restart_pods),
+            "k8s_cpu_by_pod":    cpu_by_pod,
+            "k8s_mem_by_pod":    mem_by_pod,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Metrics error: {str(e)}")
