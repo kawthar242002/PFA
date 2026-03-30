@@ -7,6 +7,7 @@ pipeline {
         MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
         MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
         API_URL                  = 'http://api.fraud.local'
+        ARTIFACTS_DEST           = '/run/desktop/mnt/host/c/Users/User/MLOps-PFA/artifacts/jenkins'
     }
 
     stages {
@@ -98,6 +99,16 @@ pipeline {
         always {
             archiveArtifacts artifacts: 'artifacts/jenkins/drift_report.html',
                              allowEmptyArchive: true
+
+            // ✅ Copier les artifacts vers le dossier partagé avec le backend K8s
+            sh '''
+                mkdir -p ${ARTIFACTS_DEST}
+                cp -f artifacts/jenkins/drift_result.txt  ${ARTIFACTS_DEST}/ 2>/dev/null || true
+                cp -f artifacts/jenkins/drift_report.html ${ARTIFACTS_DEST}/ 2>/dev/null || true
+                cp -f artifacts/jenkins/drift_summary.json ${ARTIFACTS_DEST}/ 2>/dev/null || true
+                echo "✅ Artifacts copiés vers ${ARTIFACTS_DEST}"
+            '''
+
             echo 'ML Pipeline terminé.'
         }
         success {
