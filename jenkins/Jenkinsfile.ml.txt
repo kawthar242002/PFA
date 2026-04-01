@@ -6,7 +6,7 @@ pipeline {
         MLFLOW_TRACKING_USERNAME = 'MLOps_PFA'
         MLFLOW_TRACKING_PASSWORD = "${DAGSHUB_TOKEN}"
         MLFLOW_TRACKING_URI      = 'https://dagshub.com/MLOps_PFA/PFA.mlflow'
-        API_URL                  = 'http://api.fraud.local'
+        API_URL                  = 'http://192.168.49.3:30080'
         ARTIFACTS_DEST           = '/shared-artifacts'
     }
 
