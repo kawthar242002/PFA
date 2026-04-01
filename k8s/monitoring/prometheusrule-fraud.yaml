@@ -4,25 +4,25 @@ metadata:
   name: fraud-detection-alerts
   namespace: monitoring
   labels:
-    release: monitoring   # indispensable pour que Prometheus le détecte
+    release: monitoring
 spec:
   groups:
     - name: fraud.rules
       interval: 30s
       rules:
 
-        # ── 1. Modèle non chargé ─────────────────────────────────────────────
-        - alert: ModelDown
-          expr: fraud_model_loaded == 0
-          for: 1m
+        # ── 1. Fraud rate > 30% ───────────────────────────────────────────────
+        - alert: HighFraudRate
+          expr: fraud_rate_current > 0.3
+          for: 2m
           labels:
             severity: critical
             namespace: fraud-detection
           annotations:
-            summary: "Modèle fraude non chargé"
-            description: "Le modèle de détection de fraude n'est pas chargé en production depuis plus d'1 minute."
+            summary: "High fraud rate detected"
+            description: "Fraud rate is at {{ $value | humanizePercentage }} — threshold of 30% exceeded."
 
-        # ── 2. Drift détecté ─────────────────────────────────────────────────
+        # ── 2. Drift detected ─────────────────────────────────────────────────
         - alert: DriftDetected
           expr: fraud_drift_detected == 1
           for: 0m
@@ -30,21 +30,10 @@ spec:
             severity: warning
             namespace: fraud-detection
           annotations:
-            summary: "Data drift détecté"
-            description: "Evidently a détecté un drift sur les données d'entrée. Score: {{ $value }}. Réentraînement déclenché."
+            summary: "Data drift detected"
+            description: "Evidently detected data drift. Score: {{ $value }}. Retraining triggered automatically."
 
-        # ── 3. Taux de fraude élevé ───────────────────────────────────────────
-        - alert: HighFraudRate
-          expr: fraud_rate_current > 0.5
-          for: 2m
-          labels:
-            severity: warning
-            namespace: fraud-detection
-          annotations:
-            summary: "Taux de fraude anormalement élevé"
-            description: "Le taux de fraude est à {{ $value | humanizePercentage }} depuis plus de 2 minutes."
-
-        # ── 4. Latence élevée ─────────────────────────────────────────────────
+        # ── 3. API latency > 2s ───────────────────────────────────────────────
         - alert: HighLatency
           expr: |
             histogram_quantile(0.99,
@@ -55,5 +44,19 @@ spec:
             severity: warning
             namespace: fraud-detection
           annotations:
-            summary: "Latence P99 trop élevée"
-            description: "La latence P99 des prédictions dépasse 2 secondes depuis plus de 2 minutes."
+            summary: "API latency too high"
+            description: "P99 prediction latency exceeds 2 seconds."
+
+        # ── 4. Pod crash ──────────────────────────────────────────────────────
+        - alert: PodCrash
+          expr: |
+            increase(kube_pod_container_status_restarts_total{
+              namespace="fraud-detection"
+            }[5m]) > 0
+          for: 0m
+          labels:
+            severity: critical
+            namespace: fraud-detection
+          annotations:
+            summary: "Pod crash detected"
+            description: "Pod {{ $labels.pod }} in fraud-detection has restarted unexpectedly."
