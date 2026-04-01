@@ -6,6 +6,7 @@ def push(build_status: int):
 # TYPE fraud_jenkins_build_status gauge
 fraud_jenkins_build_status {build_status}
 """
+
     url = "http://192.168.49.2:30091"
     try:
         resp = requests.post(
